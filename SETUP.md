@@ -280,8 +280,9 @@ brief:
   output_dir: "~/Sites"
 ```
 
-The `what` line is read, not decoration: it orders the links so the closest
-trade goes first, and labels each one in the message.
+The `what` line is read, not decoration: it picks the link closest to each
+business's trade, and labels it in the message. One link goes into each message
+by default; `portfolio_links_per_message` under `outreach` changes that.
 
 ### Do you need it
 

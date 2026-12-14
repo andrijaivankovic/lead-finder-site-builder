@@ -29,8 +29,9 @@ messages and sends them.
 It finds the lead, downloads its stock photographs unless they are already
 there, and writes the answers from the settings into a file. It prints JSON
 naming that `answers_file`, the `stock_folder`, the `project_folder`, the city,
-the site language, the sender name, the portfolio links and the
-`message_rules`, and whether the site is to be published: `deploy` and the
+the site language, the sender name, the portfolio links, how many of them go
+into each message (`portfolio_links_per_message`) and the `message_rules`, and
+whether the site is to be published: `deploy` and the
 `deploy_name` to publish it under.
 
 ## 2. Check the photographs
@@ -114,8 +115,10 @@ would go and say why in the report.
 ## 6. Draft the messages
 
 Write the three versions exactly as step 3 of `commands/draft-outreach.md`
-describes, in the site language, signed with the sender name, carrying every
-portfolio link and following every rule in `message_rules` that step 1 printed.
+describes, in the site language, signed with the sender name, carrying
+the `portfolio_links_per_message` portfolio links closest to its trade, as
+step 2 of `commands/draft-outreach.md` picks them, and following every rule in
+`message_rules` that step 1 printed.
 Where the sender name is empty, sign with `[your name]` rather than inventing
 one.
 

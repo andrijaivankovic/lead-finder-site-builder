@@ -59,14 +59,14 @@ If the name or the links really are empty, say so and ask, rather than
 inventing a link or signing with a made up name. Having no message rules is
 normal.
 
-Send every link in the list, in all three versions. Do not drop one for being
-off trade and do not hold any back.
+Send `outreach.portfolio_links_per_message` of them in each version, one by
+default, never more. Every extra link in a message to a stranger makes it look
+more like spam. When the list holds fewer, send them all.
 
 Each entry carries a `what` describing the kind of business it was built for.
-That decides the order, not whether a link is sent: put the closest one to this
-prospect first, so a grill owner reads the grill site before the bakery. Where
-there is room, label each link with its `what` so the reader can tell them apart
-without opening all of them.
+That decides which ones go: pick those closest to this prospect's trade, so a
+grill owner gets the grill site and a cafe the cafe. Where there is room, label
+each link with its `what` so the reader knows what it is before opening it.
 
 ## 3. Write three versions
 
@@ -80,7 +80,8 @@ Every version must carry four things:
 2. **The site already exists, costs nothing to look at, and here it is.** Not
    an offer to build one and not an offer to send the link. It is built, and
    the demo link from step 2 is right there in the message.
-3. **Links to previous work**, all of `outreach.portfolio_links`.
+3. **Links to previous work**: of `outreach.portfolio_links`, the
+   `outreach.portfolio_links_per_message` closest to this business's trade.
 4. **That the stock photographs are temporary** and get swapped for their own as
    soon as they say they are interested. Never let them think a stock room is
    theirs. `brief.md` marks every photograph as either stock or the client's

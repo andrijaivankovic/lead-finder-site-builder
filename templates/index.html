@@ -476,9 +476,15 @@
         <input type="number" id="set-follow-up" min="1" max="90">
       </label>
     </div>
-    <p class="field-label">Your earlier work, linked in every message</p>
+    <p class="field-label">Your earlier work, the closest to each business goes into its messages</p>
     <div class="portfolio" id="set-portfolio"></div>
-    <button type="button" id="portfolio-add" class="secondary">Add a link</button>
+    <div class="field-row">
+      <button type="button" id="portfolio-add" class="secondary">Add a link</button>
+      <label class="control">
+        <span>Portfolio links in each message</span>
+        <input type="number" id="set-links-per-message" min="1" max="10">
+      </label>
+    </div>
     <label class="control wide">
       <span>Your rules for every message, one per line</span>
       <textarea id="set-rules" rows="4" placeholder="Use the informal ti in Serbian"></textarea>

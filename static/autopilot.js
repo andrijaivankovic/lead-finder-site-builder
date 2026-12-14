@@ -80,6 +80,7 @@ const parts = {
   followUp: document.getElementById("set-follow-up"),
   portfolio: document.getElementById("set-portfolio"),
   portfolioAdd: document.getElementById("portfolio-add"),
+  linksPerMessage: document.getElementById("set-links-per-message"),
   rules: document.getElementById("set-rules"),
   defaultLanguage: document.getElementById("set-default-language"),
   outputDir: document.getElementById("set-output-dir"),
@@ -187,6 +188,7 @@ function renderPersonal(personal) {
   parts.sender.value = personal.sender_name;
   parts.followUp.value = personal.follow_up_days;
   parts.portfolio.replaceChildren(...personal.portfolio_links.map(portfolioRow));
+  parts.linksPerMessage.value = personal.portfolio_links_per_message;
   parts.rules.value = personal.message_rules.join("\n");
   parts.defaultLanguage.value = personal.default_language;
   parts.outputDir.value = personal.output_dir;
@@ -656,6 +658,7 @@ function settingsPayload() {
       sender_name: parts.sender.value,
       follow_up_days: parts.followUp.value,
       portfolio_links: portfolioPayload(),
+      portfolio_links_per_message: parts.linksPerMessage.value,
       message_rules: parts.rules.value.split("\n"),
       default_language: parts.defaultLanguage.value,
       output_dir: parts.outputDir.value,
