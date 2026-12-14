@@ -32,6 +32,7 @@ CHECK_PROMPT = "Reply with the single word OK."
 DESKTOP_COPIES = "Library/Application Support/Claude/claude-code"
 POLL_SECONDS = 1.0
 STOP_POLL_SECONDS = 0.3
+PAUSE_POLL_SECONDS = 30
 SKIPPED_EVENT = '{"type":"user"'
 
 REGIONS = {
@@ -49,7 +50,9 @@ STACKS = {
 
 SITE_FLAGS = ["faq", "careers", "show_reviews", "animations", "ai_media"]
 RUN_FLAGS = ["only_without_website", "require_phone", "deploy"]
-BUILDER_FIELDS = ["command", "model", "timeout_minutes", "parallel", "effort"]
+BUILDER_FIELDS = ["command", "model", "timeout_minutes", "parallel", "effort", "session_limit_percent", "weekly_limit_percent"]
+PLAN_LIMITS = {"five_hour": "session_limit_percent", "seven_day": "weekly_limit_percent"}
+PLAN_WINDOW_NAMES = {"five_hour": "five-hour session", "seven_day": "weekly limit"}
 EFFORTS = {
     "": "Claude Code's own default",
     "low": "Low",
@@ -69,6 +72,14 @@ default they name.
 files inside {output} and inside {scratch}, and running `{python} scripts/...`.
 Everything else is refused, so do not try other commands. There is no browser
 and no web access.
+"""
+
+RESUME_PROMPT = """The autopilot stopped you partway through, because the Claude plan reached
+the share it leaves free for the person who owns it. That limit has reset now.
+Carry on with the same task from where you stopped: look at what is already in
+the business folder, keep what is finished, and do the steps that are left,
+exactly as the instructions you were given say. Nobody will answer a question,
+so ask none.
 """
 
 
@@ -188,6 +199,14 @@ def clean(payload, current):
         result["builder"]["timeout_minutes"] = _whole(builder["timeout_minutes"], 5, 240, "The time limit")
     if "parallel" in builder:
         result["builder"]["parallel"] = _whole(builder["parallel"], 1, None, "Sites built at the same time")
+    if "session_limit_percent" in builder:
+        result["builder"]["session_limit_percent"] = _whole(
+            builder["session_limit_percent"], 10, 100, "The share of the five-hour session"
+        )
+    if "weekly_limit_percent" in builder:
+        result["builder"]["weekly_limit_percent"] = _whole(
+            builder["weekly_limit_percent"], 10, 100, "The share of the weekly limit"
+        )
     if "effort" in builder:
         if builder["effort"] not in EFFORTS:
             raise AutopilotError("The effort is one of: {}.".format(", ".join(name for name in EFFORTS if name)))
@@ -474,7 +493,7 @@ def _edit_rule(folder):
     return "Edit(//{}/**)".format(Path(folder).resolve().as_posix().lstrip("/"))
 
 
-def builder_command(executable, prompt, opts, settings, needs_a_build=False, root=None):
+def builder_command(executable, prompt, opts, settings, needs_a_build=False, root=None, resume=""):
     output = build_brief.output_dir(settings)
     allowed = [
         "Read",
@@ -488,6 +507,8 @@ def builder_command(executable, prompt, opts, settings, needs_a_build=False, roo
         allowed += ["Bash(npm *)", "Bash(npx *)"]
     command = [executable, "-p", prompt, "--permission-mode", "dontAsk", "--allowedTools"] + allowed
     command += ["--add-dir", str(Path(output).resolve()), "--output-format", "stream-json", "--verbose"]
+    if resume:
+        command += ["--resume", resume]
     return command + _model_and_effort(opts)
 
 
@@ -552,7 +573,7 @@ def _step_text(block):
 
 
 def activity(log_path):
-    found = {"model": "", "now": "", "steps": 0, "limits": None}
+    found = {"model": "", "now": "", "steps": 0, "limits": None, "session_id": ""}
     path = stream_path(log_path)
     if not path.exists():
         return found
@@ -567,6 +588,7 @@ def activity(log_path):
             kind, subtype = event.get("type"), event.get("subtype")
             if kind == "system" and subtype == "init":
                 found["model"] = event.get("model") or found["model"]
+                found["session_id"] = event.get("session_id") or found["session_id"]
             elif kind == "system" and subtype == "task_summary" and event.get("detail"):
                 found["now"] = str(event["detail"])
             elif kind == "rate_limit_event":
@@ -596,9 +618,125 @@ def plan_usage(limits):
     return "Claude plan used: {}.".format("; ".join(parts)) if parts else ""
 
 
+def plan_windows(info):
+    info = info or {}
+    found = {}
+    for key, window in ((info.get("unifiedWindows") or {})).items():
+        if key in PLAN_LIMITS and isinstance(window, dict) and window.get("resetsAt"):
+            found[key] = {
+                "utilization": window.get("utilization") or 0,
+                "resetsAt": window["resetsAt"],
+                "status": window.get("status") or "",
+            }
+    kind = info.get("rateLimitType")
+    if kind in PLAN_LIMITS and info.get("resetsAt") and kind not in found:
+        found[kind] = {"utilization": info.get("utilization") or 0, "resetsAt": info["resetsAt"], "status": ""}
+    if kind in found and info.get("status") == "rejected":
+        found[kind]["status"] = "rejected"
+    return found
+
+
+def plan_file(root=None):
+    return _scratch_folder(root) / "plan_usage.json"
+
+
+class PlanGate:
+    def __init__(self, opts, root=None):
+        self.lock = threading.Lock()
+        self.path = plan_file(root)
+        self.windows = _read_json(self.path).get("windows") or {}
+        self.limits = {key: opts["builder"][setting] for key, setting in PLAN_LIMITS.items()}
+        self.margin = opts["builder"]["resume_margin_seconds"]
+
+    def note(self, info):
+        windows = plan_windows(info)
+        if not windows:
+            return
+        with self.lock:
+            self.windows.update(windows)
+            _write_json(self.path, {"windows": self.windows, "seen": _now()})
+
+    def blocking(self, now=None):
+        now = time.time() if now is None else now
+        found = None
+        with self.lock:
+            for key, limit in self.limits.items():
+                window = self.windows.get(key) or {}
+                until = (window.get("resetsAt") or 0) + self.margin
+                used = (window.get("utilization") or 0) * 100
+                if until <= now or (used < limit and window.get("status") != "rejected"):
+                    continue
+                if found is None or until > found["until"]:
+                    found = {"window": key, "used": round(used), "limit": limit, "until": until}
+        return found
+
+    def wait_open(self, stop_event, on_pause=None):
+        while True:
+            block = self.blocking()
+            if block is None:
+                return True
+            if on_pause is not None:
+                on_pause(block)
+            if stop_event.wait(max(1, min(PAUSE_POLL_SECONDS, block["until"] - time.time()))):
+                return False
+
+
+def _clock(stamp):
+    moment = datetime.fromtimestamp(stamp)
+    if moment.date() == datetime.now().date():
+        return moment.strftime("%H:%M")
+    return moment.strftime("%a %d %b at %H:%M")
+
+
+def pause_text(block):
+    return (
+        "Paused at {}% of the {}, so the rest of it stays free for you. Building carries on by itself "
+        "at {}, from where it stopped.".format(block["used"], PLAN_WINDOW_NAMES[block["window"]], _clock(block["until"]))
+    )
+
+
+class _StreamReader:
+    def __init__(self, path, start=0):
+        self.path = Path(path)
+        self.offset = start
+        self.rest = b""
+
+    def events(self):
+        try:
+            with open(self.path, "rb") as handle:
+                handle.seek(self.offset)
+                chunk = handle.read()
+                self.offset = handle.tell()
+        except OSError:
+            return []
+        lines = (self.rest + chunk).split(b"\n")
+        self.rest = lines.pop()
+        found = []
+        for line in lines:
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text or text.startswith(SKIPPED_EVENT):
+                continue
+            try:
+                event = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                found.append(event)
+        return found
+
+
+def _note_limits(reader, plan):
+    if plan is None:
+        return
+    for event in reader.events():
+        if event.get("type") == "rate_limit_event":
+            plan.note(event.get("rate_limit_info"))
+
+
 def _not_logged_in(reply):
     words = str(reply.get("result") or "").lower()
-    return bool(reply.get("is_error")) and ("not logged in" in words or "/login" in words or "invalid api key" in words)
+    signs = ("not logged in", "/login", "invalid api key", "failed to authenticate", "auth login")
+    return bool(reply.get("is_error")) and any(sign in words for sign in signs)
 
 
 def _end(process):
@@ -610,14 +748,17 @@ def _end(process):
         process.wait()
 
 
-def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None):
+def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None, plan=None, append=False):
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     reply_path = stream_path(log_path)
     started = time.monotonic()
     ending = ""
+    mode = "a" if append else "w"
+    start = reply_path.stat().st_size if append and reply_path.exists() else 0
+    reader = _StreamReader(reply_path, start)
 
-    with open(reply_path, "w", encoding="utf-8") as reply_file, open(log_path, "w", encoding="utf-8") as log:
+    with open(reply_path, mode, encoding="utf-8") as reply_file, open(log_path, mode, encoding="utf-8") as log:
         try:
             process = subprocess.Popen(
                 command, cwd=str(cwd or CODE), stdout=reply_file, stderr=log, stdin=subprocess.DEVNULL
@@ -629,27 +770,39 @@ def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None):
                 "not_logged_in": False,
                 "timed_out": False,
                 "stopped": False,
+                "paused": False,
             }
         while process.poll() is None:
+            _note_limits(reader, plan)
             if stop_event is not None and stop_event.is_set():
                 ending = "stopped"
+            elif plan is not None and plan.blocking() is not None:
+                ending = "paused"
             elif time.monotonic() - started > timeout_seconds:
                 ending = "timed_out"
             if ending:
                 _end(process)
                 break
             time.sleep(POLL_SECONDS)
+    _note_limits(reader, plan)
 
-    reply = _parse_reply(reply_path.read_text(encoding="utf-8", errors="replace"))
+    reply = _parse_reply(_read_from(reply_path, start))
     outcome = {
         "ok": not ending and process.returncode == 0 and not reply.get("is_error"),
         "result": str(reply.get("result") or ""),
         "not_logged_in": _not_logged_in(reply),
         "timed_out": ending == "timed_out",
         "stopped": ending == "stopped",
+        "paused": ending == "paused",
     }
     outcome.update(_reply_facts(reply))
     return outcome
+
+
+def _read_from(path, start):
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        return handle.read().decode("utf-8", errors="replace")
 
 
 def check_builder(opts, settings=None):
@@ -730,6 +883,7 @@ class Run:
         self.state = state
         self.path = runs_folder(root) / "{}.json".format(state["id"])
         self.lock = threading.RLock()
+        self.plan = None
 
     def save(self):
         with self.lock:
@@ -821,20 +975,68 @@ def _candidate(row, city=None, trade=""):
     }
 
 
-def _build_one(candidate, run, settings, opts, stop_event, build):
+def _pause_run(run, block, say):
+    message = pause_text(block)
+    with run.lock:
+        if run.state.get("message") == message:
+            return
+        if not run.state.get("paused_until"):
+            run.state["message_before_pause"] = run.state.get("message", "")
+        run.update(message=message, paused_until=datetime.fromtimestamp(block["until"]).isoformat(timespec="seconds"))
+    say(message)
+
+
+def _unpause_run(run):
+    with run.lock:
+        if run.state.get("paused_until"):
+            run.update(message=run.state.pop("message_before_pause", "") or "Building again.", paused_until="")
+
+
+def _lost_session(outcome):
+    return not outcome.get("ok") and "no conversation found" in str(outcome.get("result") or "").lower()
+
+
+def _build_one(candidate, run, settings, opts, stop_event, build, say=None):
+    say = say or (lambda text: None)
     log = runs_folder() / run.state["id"] / "{}.log".format(lead_store.to_slug(candidate["place_id"], "lead"))
-    run.change(candidate, state="building", log=str(log), started=_now())
+    plan = run.plan or PlanGate(opts)
     build_brief.output_dir(settings).mkdir(parents=True, exist_ok=True)
 
     prompt = render_prompt(candidate["place_id"], settings)
     needs_a_build = STACKS[opts["site"]["stack"]]["needs_a_build"]
-    command = builder_command(run.state["builder"], prompt, opts, settings, needs_a_build)
-    outcome = build(command, log, opts["builder"]["timeout_minutes"] * 60, stop_event)
+    session, started = "", False
+    while True:
+        if not plan.wait_open(stop_event, lambda block: _pause_run(run, block, say)):
+            run.change(candidate, state="stopped", session_id=session)
+            return
+        _unpause_run(run)
+        if started:
+            run.change(candidate, state="building")
+        else:
+            run.change(candidate, state="building", log=str(log), started=_now())
+        command = builder_command(
+            run.state["builder"], RESUME_PROMPT if session else prompt, opts, settings, needs_a_build, resume=session
+        )
+        outcome = build(command, log, opts["builder"]["timeout_minutes"] * 60, stop_event, plan=plan, append=started)
+        started = True
+        reached = outcome.get("session_id") or activity(log)["session_id"]
+        if outcome.get("paused"):
+            session = reached or session
+            if not session:
+                run.change(candidate, state="paused")
+                continue
+            run.change(candidate, state="paused", session_id=session)
+            say("{}: paused at the plan limit".format(candidate["name"]))
+            continue
+        if session and _lost_session(outcome):
+            session = ""
+            continue
+        break
 
     found = activity(log)
     facts = {
         "models": outcome.get("models") or ([found["model"]] if found["model"] else []),
-        "session_id": outcome.get("session_id") or "",
+        "session_id": outcome.get("session_id") or found["session_id"],
         "turns": outcome.get("turns") or 0,
         "minutes": outcome.get("minutes") or 0,
         "steps": found["steps"],
@@ -883,7 +1085,7 @@ def _work_on(candidate, run, settings, opts, stop_event, collect, build, buildin
         run.change(candidate, state="paste")
     else:
         say("{}: building".format(candidate["name"]))
-        _build_one(candidate, run, settings, opts, stop_event, build)
+        _build_one(candidate, run, settings, opts, stop_event, build, say)
     say("{}: {}".format(candidate["name"], candidate["state"]))
 
 
@@ -930,6 +1132,7 @@ def _keep_awake(opts):
 
 def execute(run, settings, stop_event, search=None, collect=None, build=None, building=True, report=None):
     opts = options(settings)
+    run.plan = run.plan or PlanGate(opts)
     awake = _keep_awake(opts)
     try:
         return _execute(
@@ -1015,7 +1218,7 @@ def _execute(run, settings, opts, stop_event, search, collect, build, building, 
             job.result()
 
     for candidate in state["candidates"]:
-        if candidate["state"] in ("waiting", "photos", "building"):
+        if candidate["state"] in ("waiting", "photos", "building", "paused"):
             run.change(candidate, state="stopped")
     stopped = stop_event.is_set()
     return run.update(
@@ -1083,7 +1286,7 @@ def _execute_mixed(run, settings, opts, stop_event, search, collect, build, buil
             job.result()
 
     for candidate in state["candidates"]:
-        if candidate["state"] in ("waiting", "photos", "building"):
+        if candidate["state"] in ("waiting", "photos", "building", "paused"):
             run.change(candidate, state="stopped")
     stopped = stopped or stop_event.is_set()
     return run.update(state="stopped" if stopped else "done", message=_mixed_outcome(state, failures, opts), finished=_now())

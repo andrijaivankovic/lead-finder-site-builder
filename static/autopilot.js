@@ -11,6 +11,7 @@ const CANDIDATE_TEXT = {
   attention: "Built, with problems to look at before sending anything:",
   failed: "Could not be prepared:",
   stopped: "Stopped before it was built.",
+  paused: "Paused at the share of your Claude plan you keep for yourself. It carries on from where it stopped once the limit resets.",
 };
 
 const LINKS_IN_PLACE = ["call", "email"];
@@ -74,6 +75,8 @@ const parts = {
   mailState: document.getElementById("mail-state"),
   timeout: document.getElementById("set-timeout"),
   parallel: document.getElementById("set-parallel"),
+  sessionLimit: document.getElementById("set-session-limit"),
+  weeklyLimit: document.getElementById("set-weekly-limit"),
   builderState: document.getElementById("builder-state"),
   builderCheck: document.getElementById("builder-check"),
   sender: document.getElementById("set-sender"),
@@ -229,6 +232,8 @@ function renderSettings(data) {
     : "CLOUDFLARE_API_TOKEN is not set in .env, so nothing is published yet. Section 5 of SETUP.md shows how to get one.";
   parts.timeout.value = settings.builder.timeout_minutes;
   parts.parallel.value = settings.builder.parallel;
+  parts.sessionLimit.value = settings.builder.session_limit_percent;
+  parts.weeklyLimit.value = settings.builder.weekly_limit_percent;
   parts.builderState.textContent = data.builder ? "Found at " + data.builder + "." : "Not found on this computer.";
   fillOptions(parts.mailProvider, Object.entries(data.mailbox_providers), data.personal.provider);
   renderPersonal(data.personal);
@@ -653,6 +658,8 @@ function settingsPayload() {
       effort: parts.effort.value,
       timeout_minutes: parts.timeout.value,
       parallel: parts.parallel.value,
+      session_limit_percent: parts.sessionLimit.value,
+      weekly_limit_percent: parts.weeklyLimit.value,
     },
     personal: {
       sender_name: parts.sender.value,
@@ -690,7 +697,7 @@ async function saveSettings(event) {
 function builderAdvice(result) {
   if (result.state === "ready") return result.message;
   if (result.state === "logged_out") {
-    return result.message + " Open Terminal, run \"" + result.path + "\" once, log in with /login, then check again.";
+    return result.message + " Open Terminal, run \"" + result.path + "\" auth login, sign in in the browser it opens, then check again.";
   }
   if (result.state === "missing") {
     return result.message + " Install Claude Code for the terminal and log in once, or fill in the command above. Until then a run stops after the photographs and gives you a command to paste.";
