@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlparse
 
@@ -32,7 +32,6 @@ CHECK_PROMPT = "Reply with the single word OK."
 DESKTOP_COPIES = "Library/Application Support/Claude/claude-code"
 POLL_SECONDS = 1.0
 STOP_POLL_SECONDS = 0.3
-PAUSE_POLL_SECONDS = 30
 SKIPPED_EVENT = '{"type":"user"'
 
 REGIONS = {
@@ -640,21 +639,105 @@ def plan_file(root=None):
     return _scratch_folder(root) / "plan_usage.json"
 
 
+USAGE_LINES = {
+    "five_hour": re.compile(r"Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+([^\n]+))?", re.I),
+    "seven_day": re.compile(r"Current week \(all models\):\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+([^\n]+))?", re.I),
+}
+RESET_TEXT = re.compile(
+    r"(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*(?:\(([^)]+)\))?", re.I
+)
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def _zone(name):
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(name.strip())
+    except Exception:
+        return None
+
+
+def reset_moment(text, now=None):
+    match = RESET_TEXT.search(text or "")
+    if not match:
+        return 0
+    month, day, hour, minute, half, zone = match.groups()
+    hour = int(hour) % 12 + (12 if half.lower() == "pm" else 0)
+    place = _zone(zone)
+    current = datetime.fromtimestamp(now if now is not None else time.time(), place)
+    try:
+        moment = current.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
+        if month:
+            if month.lower() not in MONTHS:
+                return 0
+            moment = moment.replace(month=MONTHS.index(month.lower()) + 1, day=int(day))
+            if moment < current - timedelta(days=180):
+                moment = moment.replace(year=moment.year + 1)
+        elif moment < current:
+            moment += timedelta(days=1)
+    except ValueError:
+        return 0
+    return int(moment.timestamp())
+
+
+def usage_windows(text, now=None):
+    found = {}
+    for key, pattern in USAGE_LINES.items():
+        match = pattern.search(text or "")
+        if match:
+            found[key] = {
+                "utilization": float(match.group(1)) / 100,
+                "resetsAt": reset_moment(match.group(2), now) if match.group(2) else 0,
+                "status": "",
+            }
+    return found
+
+
+def read_plan_usage(executable, seconds):
+    if not executable:
+        return {}
+    command = [executable, "-p", "/usage", "--no-session-persistence", "--output-format", "json"]
+    try:
+        finished = subprocess.run(
+            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    return usage_windows(str(_parse_reply(finished.stdout).get("result") or ""))
+
+
 class PlanGate:
-    def __init__(self, opts, root=None):
+    def __init__(self, opts, root=None, check=None):
         self.lock = threading.Lock()
         self.path = plan_file(root)
         self.windows = _read_json(self.path).get("windows") or {}
         self.limits = {key: opts["builder"][setting] for key, setting in PLAN_LIMITS.items()}
         self.margin = opts["builder"]["resume_margin_seconds"]
+        self.every = opts["builder"]["usage_check_seconds"]
+        self.check = check
+        self.checked = 0.0
 
-    def note(self, info):
-        windows = plan_windows(info)
+    def keep(self, windows):
         if not windows:
             return
         with self.lock:
             self.windows.update(windows)
             _write_json(self.path, {"windows": self.windows, "seen": _now()})
+
+    def note(self, info):
+        self.keep(plan_windows(info))
+
+    def refresh(self, force=False):
+        if self.check is None:
+            return
+        with self.lock:
+            if not force and time.time() - self.checked < self.every:
+                return
+            self.checked = time.time()
+        self.keep(self.check())
 
     def blocking(self, now=None):
         now = time.time() if now is None else now
@@ -662,23 +745,28 @@ class PlanGate:
         with self.lock:
             for key, limit in self.limits.items():
                 window = self.windows.get(key) or {}
-                until = (window.get("resetsAt") or 0) + self.margin
+                resets = window.get("resetsAt") or 0
                 used = (window.get("utilization") or 0) * 100
-                if until <= now or (used < limit and window.get("status") != "rejected"):
+                if used < limit and window.get("status") != "rejected":
                     continue
+                if resets and resets + self.margin <= now:
+                    continue
+                until = resets + self.margin if resets else now + self.every
                 if found is None or until > found["until"]:
-                    found = {"window": key, "used": round(used), "limit": limit, "until": until}
+                    found = {"window": key, "used": round(used), "limit": limit, "until": until, "known": bool(resets)}
         return found
 
     def wait_open(self, stop_event, on_pause=None):
+        self.refresh()
         while True:
             block = self.blocking()
             if block is None:
                 return True
             if on_pause is not None:
                 on_pause(block)
-            if stop_event.wait(max(1, min(PAUSE_POLL_SECONDS, block["until"] - time.time()))):
+            if stop_event.wait(max(1, min(self.every, block["until"] - time.time()))):
                 return False
+            self.refresh(force=time.time() >= block["until"])
 
 
 def _clock(stamp):
@@ -689,9 +777,14 @@ def _clock(stamp):
 
 
 def pause_text(block):
+    when = (
+        "at {}".format(_clock(block["until"]))
+        if block.get("known", True)
+        else "once it is below {}% again".format(block["limit"])
+    )
     return (
         "Paused at {}% of the {}, so the rest of it stays free for you. Building carries on by itself "
-        "at {}, from where it stopped.".format(block["used"], PLAN_WINDOW_NAMES[block["window"]], _clock(block["until"]))
+        "{}, from where it stopped.".format(block["used"], PLAN_WINDOW_NAMES[block["window"]], when)
     )
 
 
@@ -774,6 +867,8 @@ def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None, p
             }
         while process.poll() is None:
             _note_limits(reader, plan)
+            if plan is not None:
+                plan.refresh()
             if stop_event is not None and stop_event.is_set():
                 ending = "stopped"
             elif plan is not None and plan.blocking() is not None:
@@ -1132,7 +1227,10 @@ def _keep_awake(opts):
 
 def execute(run, settings, stop_event, search=None, collect=None, build=None, building=True, report=None):
     opts = options(settings)
-    run.plan = run.plan or PlanGate(opts)
+    if run.plan is None:
+        checker = find_builder(opts) if building else ""
+        seconds = opts["builder"]["check_timeout_seconds"]
+        run.plan = PlanGate(opts, check=(lambda: read_plan_usage(checker, seconds)) if checker else None)
     awake = _keep_awake(opts)
     try:
         return _execute(
@@ -1571,8 +1669,14 @@ def view(run, settings=None):
             if item["place_id"] == candidate["place_id"] and item.get("sent_at")
         ]
         candidate["sent"] = logged or candidate.get("sent", [])
-    state["plan_usage"] = plan_usage(latest[0])
+    state["plan_usage"] = plan_usage(latest[0] or {"unifiedWindows": _current_windows()})
     return state
+
+
+def _current_windows():
+    now = time.time()
+    kept = _read_json(plan_file()).get("windows") or {}
+    return {key: window for key, window in kept.items() if (window.get("resetsAt") or 0) > now}
 
 
 def mark_sent(run, place_id, channel, settings=None):
@@ -1625,6 +1729,7 @@ def main():
     )
 
     commands.add_parser("check-builder", help="Ask Claude Code for one word to see whether it can build")
+    commands.add_parser("plan-usage", help="Print how much of the Claude plan is used, the way /usage shows it")
     arguments = parser.parse_args()
 
     try:
@@ -1639,6 +1744,9 @@ def main():
             _print_json({"removed": drop_photos(arguments.place_id, arguments.files)})
         elif arguments.action == "check-builder":
             _print_json(check_builder(opts, settings))
+        elif arguments.action == "plan-usage":
+            windows = read_plan_usage(find_builder(opts), opts["builder"]["check_timeout_seconds"])
+            _print_json({"windows": windows, "text": plan_usage({"unifiedWindows": windows}) or "Claude Code did not say."})
         else:
             if arguments.mixed:
                 city = resolve_city(arguments.mixed_city, opts) if arguments.mixed_city else None

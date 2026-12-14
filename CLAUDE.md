@@ -122,8 +122,10 @@ so anything a run writes outside its own business folder goes through
 `Run.change` in `scripts/autopilot.py`, which holds the lock.
 
 The person keeps part of their Claude plan for their own work. Every build
-reads the plan usage Claude Code reports in its stream, and `PlanGate` in
-`scripts/autopilot.py` stops all of them at
+reads the plan usage Claude Code reports in its stream, the run also asks
+`claude -p /usage` every `autopilot.builder.usage_check_seconds`, which runs no
+model and costs nothing, and `PlanGate` in `scripts/autopilot.py` stops all of
+them at
 `autopilot.builder.session_limit_percent` of the five-hour session or
 `weekly_limit_percent` of the week, even halfway through a site. They wait for
 that window to reset and carry on in the same session with `--resume`, so a

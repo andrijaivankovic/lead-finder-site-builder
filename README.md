@@ -543,13 +543,18 @@ business, as always.
 
 **A run leaves part of your plan free for you.** It pauses itself at 75% of
 the five-hour session and at 75% of the weekly limit, so the rest is there
-for your own work. The builds going on stop where they are, even halfway
-through a site, and the run page says when the limit resets. A couple of
+for your own work. It reads the same numbers `/usage` shows in Claude Code,
+once a minute, which runs no model and costs nothing, and it reads them before
+each site too, so it does not start one while you are over the line yourself.
+The builds going on stop where they are, even halfway through a site, and the
+run page says when the limit resets. A couple of
 minutes after that they carry on by themselves from where they stopped, in the
 same Claude Code session, and the businesses not started yet follow. Both
 numbers are on the Settings page, as **Pause at this % of the five-hour
 session** and **Pause at this % of the weekly limit**. The share counts
 everything on your plan, so your own use while a run goes on counts too.
+
+`./run scripts/autopilot.py plan-usage` prints those numbers at any time.
 
 The same runs from a terminal:
 

@@ -272,6 +272,7 @@ autopilot:
     session_limit_percent: 75
     weekly_limit_percent: 75
     resume_margin_seconds: 120
+    usage_check_seconds: 60
   cities:
     - {name: New York, country: United States, code: us, language: English, region: north_america}
     - {name: Los Angeles, country: United States, code: us, language: English, region: north_america}
