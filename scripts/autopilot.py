@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlparse
 
@@ -49,7 +49,9 @@ STACKS = {
 
 SITE_FLAGS = ["faq", "careers", "show_reviews", "animations", "ai_media"]
 RUN_FLAGS = ["only_without_website", "require_phone", "deploy"]
-BUILDER_FIELDS = ["command", "model", "timeout_minutes", "parallel", "effort"]
+BUILDER_FIELDS = ["command", "model", "timeout_minutes", "parallel", "effort", "session_limit_percent", "weekly_limit_percent"]
+PLAN_LIMITS = {"five_hour": "session_limit_percent", "seven_day": "weekly_limit_percent"}
+PLAN_WINDOW_NAMES = {"five_hour": "five-hour session", "seven_day": "weekly limit"}
 EFFORTS = {
     "": "Claude Code's own default",
     "low": "Low",
@@ -69,6 +71,14 @@ default they name.
 files inside {output} and inside {scratch}, and running `{python} scripts/...`.
 Everything else is refused, so do not try other commands. There is no browser
 and no web access.
+"""
+
+RESUME_PROMPT = """The autopilot stopped you partway through, because the Claude plan reached
+the share it leaves free for the person who owns it. That limit has reset now.
+Carry on with the same task from where you stopped: look at what is already in
+the business folder, keep what is finished, and do the steps that are left,
+exactly as the instructions you were given say. Nobody will answer a question,
+so ask none.
 """
 
 
@@ -188,6 +198,14 @@ def clean(payload, current):
         result["builder"]["timeout_minutes"] = _whole(builder["timeout_minutes"], 5, 240, "The time limit")
     if "parallel" in builder:
         result["builder"]["parallel"] = _whole(builder["parallel"], 1, None, "Sites built at the same time")
+    if "session_limit_percent" in builder:
+        result["builder"]["session_limit_percent"] = _whole(
+            builder["session_limit_percent"], 10, 100, "The share of the five-hour session"
+        )
+    if "weekly_limit_percent" in builder:
+        result["builder"]["weekly_limit_percent"] = _whole(
+            builder["weekly_limit_percent"], 10, 100, "The share of the weekly limit"
+        )
     if "effort" in builder:
         if builder["effort"] not in EFFORTS:
             raise AutopilotError("The effort is one of: {}.".format(", ".join(name for name in EFFORTS if name)))
@@ -474,7 +492,7 @@ def _edit_rule(folder):
     return "Edit(//{}/**)".format(Path(folder).resolve().as_posix().lstrip("/"))
 
 
-def builder_command(executable, prompt, opts, settings, needs_a_build=False, root=None):
+def builder_command(executable, prompt, opts, settings, needs_a_build=False, root=None, resume=""):
     output = build_brief.output_dir(settings)
     allowed = [
         "Read",
@@ -488,6 +506,8 @@ def builder_command(executable, prompt, opts, settings, needs_a_build=False, roo
         allowed += ["Bash(npm *)", "Bash(npx *)"]
     command = [executable, "-p", prompt, "--permission-mode", "dontAsk", "--allowedTools"] + allowed
     command += ["--add-dir", str(Path(output).resolve()), "--output-format", "stream-json", "--verbose"]
+    if resume:
+        command += ["--resume", resume]
     return command + _model_and_effort(opts)
 
 
@@ -552,7 +572,7 @@ def _step_text(block):
 
 
 def activity(log_path):
-    found = {"model": "", "now": "", "steps": 0, "limits": None}
+    found = {"model": "", "now": "", "steps": 0, "limits": None, "session_id": ""}
     path = stream_path(log_path)
     if not path.exists():
         return found
@@ -567,6 +587,7 @@ def activity(log_path):
             kind, subtype = event.get("type"), event.get("subtype")
             if kind == "system" and subtype == "init":
                 found["model"] = event.get("model") or found["model"]
+                found["session_id"] = event.get("session_id") or found["session_id"]
             elif kind == "system" and subtype == "task_summary" and event.get("detail"):
                 found["now"] = str(event["detail"])
             elif kind == "rate_limit_event":
@@ -596,9 +617,219 @@ def plan_usage(limits):
     return "Claude plan used: {}.".format("; ".join(parts)) if parts else ""
 
 
+def plan_windows(info):
+    info = info or {}
+    found = {}
+    for key, window in ((info.get("unifiedWindows") or {})).items():
+        if key in PLAN_LIMITS and isinstance(window, dict) and window.get("resetsAt"):
+            found[key] = {
+                "utilization": window.get("utilization") or 0,
+                "resetsAt": window["resetsAt"],
+                "status": window.get("status") or "",
+            }
+    kind = info.get("rateLimitType")
+    if kind in PLAN_LIMITS and info.get("resetsAt") and kind not in found:
+        found[kind] = {"utilization": info.get("utilization") or 0, "resetsAt": info["resetsAt"], "status": ""}
+    if kind in found and info.get("status") == "rejected":
+        found[kind]["status"] = "rejected"
+    return found
+
+
+def plan_file(root=None):
+    return _scratch_folder(root) / "plan_usage.json"
+
+
+USAGE_LINES = {
+    "five_hour": re.compile(r"Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+([^\n]+))?", re.I),
+    "seven_day": re.compile(r"Current week \(all models\):\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+([^\n]+))?", re.I),
+}
+RESET_TEXT = re.compile(
+    r"(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*(?:\(([^)]+)\))?", re.I
+)
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def _zone(name):
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(name.strip())
+    except Exception:
+        return None
+
+
+def reset_moment(text, now=None):
+    match = RESET_TEXT.search(text or "")
+    if not match:
+        return 0
+    month, day, hour, minute, half, zone = match.groups()
+    hour = int(hour) % 12 + (12 if half.lower() == "pm" else 0)
+    place = _zone(zone)
+    current = datetime.fromtimestamp(now if now is not None else time.time(), place)
+    try:
+        moment = current.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
+        if month:
+            if month.lower() not in MONTHS:
+                return 0
+            moment = moment.replace(month=MONTHS.index(month.lower()) + 1, day=int(day))
+            if moment < current - timedelta(days=180):
+                moment = moment.replace(year=moment.year + 1)
+        elif moment < current:
+            moment += timedelta(days=1)
+    except ValueError:
+        return 0
+    return int(moment.timestamp())
+
+
+def usage_windows(text, now=None):
+    found = {}
+    for key, pattern in USAGE_LINES.items():
+        match = pattern.search(text or "")
+        if match:
+            found[key] = {
+                "utilization": float(match.group(1)) / 100,
+                "resetsAt": reset_moment(match.group(2), now) if match.group(2) else 0,
+                "status": "",
+            }
+    return found
+
+
+def read_plan_usage(executable, seconds):
+    if not executable:
+        return {}
+    command = [executable, "-p", "/usage", "--no-session-persistence", "--output-format", "json"]
+    try:
+        finished = subprocess.run(
+            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    return usage_windows(str(_parse_reply(finished.stdout).get("result") or ""))
+
+
+class PlanGate:
+    def __init__(self, opts, root=None, check=None):
+        self.lock = threading.Lock()
+        self.path = plan_file(root)
+        self.windows = _read_json(self.path).get("windows") or {}
+        self.limits = {key: opts["builder"][setting] for key, setting in PLAN_LIMITS.items()}
+        self.margin = opts["builder"]["resume_margin_seconds"]
+        self.every = opts["builder"]["usage_check_seconds"]
+        self.check = check
+        self.checked = 0.0
+
+    def keep(self, windows):
+        if not windows:
+            return
+        with self.lock:
+            self.windows.update(windows)
+            _write_json(self.path, {"windows": self.windows, "seen": _now()})
+
+    def note(self, info):
+        self.keep(plan_windows(info))
+
+    def refresh(self, force=False):
+        if self.check is None:
+            return
+        with self.lock:
+            if not force and time.time() - self.checked < self.every:
+                return
+            self.checked = time.time()
+        self.keep(self.check())
+
+    def blocking(self, now=None):
+        now = time.time() if now is None else now
+        found = None
+        with self.lock:
+            for key, limit in self.limits.items():
+                window = self.windows.get(key) or {}
+                resets = window.get("resetsAt") or 0
+                used = (window.get("utilization") or 0) * 100
+                if used < limit and window.get("status") != "rejected":
+                    continue
+                if resets and resets + self.margin <= now:
+                    continue
+                until = resets + self.margin if resets else now + self.every
+                if found is None or until > found["until"]:
+                    found = {"window": key, "used": round(used), "limit": limit, "until": until, "known": bool(resets)}
+        return found
+
+    def wait_open(self, stop_event, on_pause=None):
+        self.refresh()
+        while True:
+            block = self.blocking()
+            if block is None:
+                return True
+            if on_pause is not None:
+                on_pause(block)
+            if stop_event.wait(max(1, min(self.every, block["until"] - time.time()))):
+                return False
+            self.refresh(force=time.time() >= block["until"])
+
+
+def _clock(stamp):
+    moment = datetime.fromtimestamp(stamp)
+    if moment.date() == datetime.now().date():
+        return moment.strftime("%H:%M")
+    return moment.strftime("%a %d %b at %H:%M")
+
+
+def pause_text(block):
+    when = (
+        "at {}".format(_clock(block["until"]))
+        if block.get("known", True)
+        else "once it is below {}% again".format(block["limit"])
+    )
+    return (
+        "Paused at {}% of the {}, so the rest of it stays free for you. Building carries on by itself "
+        "{}, from where it stopped.".format(block["used"], PLAN_WINDOW_NAMES[block["window"]], when)
+    )
+
+
+class _StreamReader:
+    def __init__(self, path, start=0):
+        self.path = Path(path)
+        self.offset = start
+        self.rest = b""
+
+    def events(self):
+        try:
+            with open(self.path, "rb") as handle:
+                handle.seek(self.offset)
+                chunk = handle.read()
+                self.offset = handle.tell()
+        except OSError:
+            return []
+        lines = (self.rest + chunk).split(b"\n")
+        self.rest = lines.pop()
+        found = []
+        for line in lines:
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text or text.startswith(SKIPPED_EVENT):
+                continue
+            try:
+                event = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                found.append(event)
+        return found
+
+
+def _note_limits(reader, plan):
+    if plan is None:
+        return
+    for event in reader.events():
+        if event.get("type") == "rate_limit_event":
+            plan.note(event.get("rate_limit_info"))
+
+
 def _not_logged_in(reply):
     words = str(reply.get("result") or "").lower()
-    return bool(reply.get("is_error")) and ("not logged in" in words or "/login" in words or "invalid api key" in words)
+    signs = ("not logged in", "/login", "invalid api key", "failed to authenticate", "auth login")
+    return bool(reply.get("is_error")) and any(sign in words for sign in signs)
 
 
 def _end(process):
@@ -610,14 +841,17 @@ def _end(process):
         process.wait()
 
 
-def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None):
+def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None, plan=None, append=False):
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     reply_path = stream_path(log_path)
     started = time.monotonic()
     ending = ""
+    mode = "a" if append else "w"
+    start = reply_path.stat().st_size if append and reply_path.exists() else 0
+    reader = _StreamReader(reply_path, start)
 
-    with open(reply_path, "w", encoding="utf-8") as reply_file, open(log_path, "w", encoding="utf-8") as log:
+    with open(reply_path, mode, encoding="utf-8") as reply_file, open(log_path, mode, encoding="utf-8") as log:
         try:
             process = subprocess.Popen(
                 command, cwd=str(cwd or CODE), stdout=reply_file, stderr=log, stdin=subprocess.DEVNULL
@@ -629,27 +863,41 @@ def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None):
                 "not_logged_in": False,
                 "timed_out": False,
                 "stopped": False,
+                "paused": False,
             }
         while process.poll() is None:
+            _note_limits(reader, plan)
+            if plan is not None:
+                plan.refresh()
             if stop_event is not None and stop_event.is_set():
                 ending = "stopped"
+            elif plan is not None and plan.blocking() is not None:
+                ending = "paused"
             elif time.monotonic() - started > timeout_seconds:
                 ending = "timed_out"
             if ending:
                 _end(process)
                 break
             time.sleep(POLL_SECONDS)
+    _note_limits(reader, plan)
 
-    reply = _parse_reply(reply_path.read_text(encoding="utf-8", errors="replace"))
+    reply = _parse_reply(_read_from(reply_path, start))
     outcome = {
         "ok": not ending and process.returncode == 0 and not reply.get("is_error"),
         "result": str(reply.get("result") or ""),
         "not_logged_in": _not_logged_in(reply),
         "timed_out": ending == "timed_out",
         "stopped": ending == "stopped",
+        "paused": ending == "paused",
     }
     outcome.update(_reply_facts(reply))
     return outcome
+
+
+def _read_from(path, start):
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        return handle.read().decode("utf-8", errors="replace")
 
 
 def check_builder(opts, settings=None):
@@ -730,6 +978,7 @@ class Run:
         self.state = state
         self.path = runs_folder(root) / "{}.json".format(state["id"])
         self.lock = threading.RLock()
+        self.plan = None
 
     def save(self):
         with self.lock:
@@ -821,20 +1070,68 @@ def _candidate(row, city=None, trade=""):
     }
 
 
-def _build_one(candidate, run, settings, opts, stop_event, build):
+def _pause_run(run, block, say):
+    message = pause_text(block)
+    with run.lock:
+        if run.state.get("message") == message:
+            return
+        if not run.state.get("paused_until"):
+            run.state["message_before_pause"] = run.state.get("message", "")
+        run.update(message=message, paused_until=datetime.fromtimestamp(block["until"]).isoformat(timespec="seconds"))
+    say(message)
+
+
+def _unpause_run(run):
+    with run.lock:
+        if run.state.get("paused_until"):
+            run.update(message=run.state.pop("message_before_pause", "") or "Building again.", paused_until="")
+
+
+def _lost_session(outcome):
+    return not outcome.get("ok") and "no conversation found" in str(outcome.get("result") or "").lower()
+
+
+def _build_one(candidate, run, settings, opts, stop_event, build, say=None):
+    say = say or (lambda text: None)
     log = runs_folder() / run.state["id"] / "{}.log".format(lead_store.to_slug(candidate["place_id"], "lead"))
-    run.change(candidate, state="building", log=str(log), started=_now())
+    plan = run.plan or PlanGate(opts)
     build_brief.output_dir(settings).mkdir(parents=True, exist_ok=True)
 
     prompt = render_prompt(candidate["place_id"], settings)
     needs_a_build = STACKS[opts["site"]["stack"]]["needs_a_build"]
-    command = builder_command(run.state["builder"], prompt, opts, settings, needs_a_build)
-    outcome = build(command, log, opts["builder"]["timeout_minutes"] * 60, stop_event)
+    session, started = "", False
+    while True:
+        if not plan.wait_open(stop_event, lambda block: _pause_run(run, block, say)):
+            run.change(candidate, state="stopped", session_id=session)
+            return
+        _unpause_run(run)
+        if started:
+            run.change(candidate, state="building")
+        else:
+            run.change(candidate, state="building", log=str(log), started=_now())
+        command = builder_command(
+            run.state["builder"], RESUME_PROMPT if session else prompt, opts, settings, needs_a_build, resume=session
+        )
+        outcome = build(command, log, opts["builder"]["timeout_minutes"] * 60, stop_event, plan=plan, append=started)
+        started = True
+        reached = outcome.get("session_id") or activity(log)["session_id"]
+        if outcome.get("paused"):
+            session = reached or session
+            if not session:
+                run.change(candidate, state="paused")
+                continue
+            run.change(candidate, state="paused", session_id=session)
+            say("{}: paused at the plan limit".format(candidate["name"]))
+            continue
+        if session and _lost_session(outcome):
+            session = ""
+            continue
+        break
 
     found = activity(log)
     facts = {
         "models": outcome.get("models") or ([found["model"]] if found["model"] else []),
-        "session_id": outcome.get("session_id") or "",
+        "session_id": outcome.get("session_id") or found["session_id"],
         "turns": outcome.get("turns") or 0,
         "minutes": outcome.get("minutes") or 0,
         "steps": found["steps"],
@@ -883,7 +1180,7 @@ def _work_on(candidate, run, settings, opts, stop_event, collect, build, buildin
         run.change(candidate, state="paste")
     else:
         say("{}: building".format(candidate["name"]))
-        _build_one(candidate, run, settings, opts, stop_event, build)
+        _build_one(candidate, run, settings, opts, stop_event, build, say)
     say("{}: {}".format(candidate["name"], candidate["state"]))
 
 
@@ -930,6 +1227,10 @@ def _keep_awake(opts):
 
 def execute(run, settings, stop_event, search=None, collect=None, build=None, building=True, report=None):
     opts = options(settings)
+    if run.plan is None:
+        checker = find_builder(opts) if building else ""
+        seconds = opts["builder"]["check_timeout_seconds"]
+        run.plan = PlanGate(opts, check=(lambda: read_plan_usage(checker, seconds)) if checker else None)
     awake = _keep_awake(opts)
     try:
         return _execute(
@@ -1015,7 +1316,7 @@ def _execute(run, settings, opts, stop_event, search, collect, build, building, 
             job.result()
 
     for candidate in state["candidates"]:
-        if candidate["state"] in ("waiting", "photos", "building"):
+        if candidate["state"] in ("waiting", "photos", "building", "paused"):
             run.change(candidate, state="stopped")
     stopped = stop_event.is_set()
     return run.update(
@@ -1083,7 +1384,7 @@ def _execute_mixed(run, settings, opts, stop_event, search, collect, build, buil
             job.result()
 
     for candidate in state["candidates"]:
-        if candidate["state"] in ("waiting", "photos", "building"):
+        if candidate["state"] in ("waiting", "photos", "building", "paused"):
             run.change(candidate, state="stopped")
     stopped = stopped or stop_event.is_set()
     return run.update(state="stopped" if stopped else "done", message=_mixed_outcome(state, failures, opts), finished=_now())
@@ -1368,8 +1669,14 @@ def view(run, settings=None):
             if item["place_id"] == candidate["place_id"] and item.get("sent_at")
         ]
         candidate["sent"] = logged or candidate.get("sent", [])
-    state["plan_usage"] = plan_usage(latest[0])
+    state["plan_usage"] = plan_usage(latest[0] or {"unifiedWindows": _current_windows()})
     return state
+
+
+def _current_windows():
+    now = time.time()
+    kept = _read_json(plan_file()).get("windows") or {}
+    return {key: window for key, window in kept.items() if (window.get("resetsAt") or 0) > now}
 
 
 def mark_sent(run, place_id, channel, settings=None):
@@ -1422,6 +1729,7 @@ def main():
     )
 
     commands.add_parser("check-builder", help="Ask Claude Code for one word to see whether it can build")
+    commands.add_parser("plan-usage", help="Print how much of the Claude plan is used, the way /usage shows it")
     arguments = parser.parse_args()
 
     try:
@@ -1436,6 +1744,9 @@ def main():
             _print_json({"removed": drop_photos(arguments.place_id, arguments.files)})
         elif arguments.action == "check-builder":
             _print_json(check_builder(opts, settings))
+        elif arguments.action == "plan-usage":
+            windows = read_plan_usage(find_builder(opts), opts["builder"]["check_timeout_seconds"])
+            _print_json({"windows": windows, "text": plan_usage({"unifiedWindows": windows}) or "Claude Code did not say."})
         else:
             if arguments.mixed:
                 city = resolve_city(arguments.mixed_city, opts) if arguments.mixed_city else None
