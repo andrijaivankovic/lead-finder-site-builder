@@ -12,7 +12,7 @@ import lead_search
 ROOT = lead_search.ROOT
 FILE_NAME = "config.local.yaml"
 STORED = {
-    "outreach": ["sender_name", "portfolio_links", "message_rules", "follow_up_days"],
+    "outreach": ["sender_name", "portfolio_links", "portfolio_links_per_message", "message_rules", "follow_up_days"],
     "brief": ["default_language", "output_dir"],
     "deploy": ["shared_project"],
     "mailbox": ["address", "provider", "daily_limit"],
@@ -49,6 +49,7 @@ def view(settings):
     return {
         "sender_name": outreach.get("sender_name") or "",
         "portfolio_links": [_link(item) for item in outreach.get("portfolio_links") or []],
+        "portfolio_links_per_message": outreach["portfolio_links_per_message"],
         "message_rules": [str(rule) for rule in outreach.get("message_rules") or []],
         "follow_up_days": outreach["follow_up_days"],
         "default_language": brief.get("default_language") or "",
@@ -152,6 +153,8 @@ def clean(payload, current, providers=()):
         result["sender_name"] = _text(payload["sender_name"], 100, "Your name")
     if "portfolio_links" in payload:
         result["portfolio_links"] = _portfolio(payload["portfolio_links"])
+    if "portfolio_links_per_message" in payload:
+        result["portfolio_links_per_message"] = _whole(payload["portfolio_links_per_message"], 1, 10, "Portfolio links in each message")
     if "message_rules" in payload:
         result["message_rules"] = _rules(payload["message_rules"])
     if "follow_up_days" in payload:

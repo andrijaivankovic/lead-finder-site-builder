@@ -239,9 +239,11 @@ outreach:
       what: "cafe, warm and quiet, one page"
 ```
 
-Every link in that list goes into every message. The `what` line decides the
-order they appear in, so a grill owner reads the grill site before the bakery,
-and it doubles as the label next to each link.
+Each message carries the one link closest to that business, picked by its
+`what` line, so a grill owner gets the grill site and a cafe the cafe. One link
+keeps a message to a stranger from looking like spam. To send more, raise
+`portfolio_links_per_message` under `outreach`, or set it on the Settings page.
+The `what` line doubles as the label next to the link.
 
 Those two are yours rather than the project's, so there is a second place for
 them: create `config.local.yaml` next to `config.yaml` and put them there
