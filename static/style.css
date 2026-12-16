@@ -2072,6 +2072,33 @@ td button {
   font-size: 13px;
 }
 
+.site-email {
+  display: flex;
+  gap: 8px;
+}
+
+.site-email input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.site-email button {
+  padding: 7px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.site-email-note:empty {
+  display: none;
+}
+
+.site-email-note {
+  margin: 6px 0 0;
+  color: var(--red);
+}
+
 .site-warning {
   margin: 0;
   padding: 8px 10px;

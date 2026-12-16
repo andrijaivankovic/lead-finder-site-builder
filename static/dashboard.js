@@ -583,6 +583,40 @@ function siteActions(site) {
   return line;
 }
 
+function siteEmailForm(site) {
+  const form = element("form", "site-email");
+  const input = element("input");
+  input.type = "email";
+  input.required = true;
+  input.placeholder = "Their email, once you find it";
+  input.setAttribute("aria-label", "Email address of " + site.name);
+  const button = element("button", "", "Write email");
+  button.type = "submit";
+  const note = element("p", "hint site-email-note");
+  form.append(input, button);
+  const block = element("div", "site-email-block");
+  block.append(form, note);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    note.textContent = "";
+    try {
+      const saved = await requestJson("/api/sites/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ place_id: site.place_id, email: input.value }),
+      });
+      site.email_to = saved.email;
+      composeForSite(site);
+      loadSites();
+    } catch (error) {
+      note.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+  return block;
+}
+
 function siteSentRow(site) {
   const line = element("div", "sent-row");
   const select = element("select");
@@ -706,6 +740,7 @@ function siteCard(site) {
     body.append(element("p", "site-warning", "Published, but the address did not open yet. Publish it again in a few minutes."));
   }
   body.append(siteActions(site));
+  if (!site.email_to && site.place_id && site.email_draft) body.append(siteEmailForm(site));
   card.append(body);
 
   if (site.messages.length || site.contacts.length) siteDetail(site, card);

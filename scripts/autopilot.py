@@ -48,7 +48,7 @@ STACKS = {
 }
 
 SITE_FLAGS = ["faq", "careers", "show_reviews", "animations", "ai_media"]
-RUN_FLAGS = ["only_without_website", "require_phone", "deploy"]
+RUN_FLAGS = ["only_without_website", "require_phone", "require_email", "deploy"]
 BUILDER_FIELDS = ["command", "model", "timeout_minutes", "parallel", "effort", "session_limit_percent", "weekly_limit_percent"]
 PLAN_LIMITS = {"five_hour": "session_limit_percent", "seven_day": "weekly_limit_percent"}
 PLAN_WINDOW_NAMES = {"five_hour": "five-hour session", "seven_day": "weekly limit"}
@@ -329,6 +329,8 @@ def choose_candidates(rows, opts, settings, root=None, limit=None, skip=()):
         if opts["only_without_website"] and (row.get("website") or "").strip():
             continue
         if opts["require_phone"] and not (row.get("phone") or "").strip():
+            continue
+        if opts["require_email"] and not (row.get("email") or "").strip():
             continue
         if (project_folder(row.get("name") or "", settings) / "brief.md").exists():
             continue
@@ -1291,11 +1293,12 @@ def _execute(run, settings, opts, stop_event, search, collect, build, building, 
     if not chosen:
         message = (
             "Found {} businesses for {}, and none of them fits the settings: not contacted yet, not built "
-            "before{}{}.".format(
+            "before{}{}{}.".format(
                 len(rows),
                 state["query"],
                 ", without a website" if opts["only_without_website"] else "",
                 ", with a phone number" if opts["require_phone"] else "",
+                ", with an email" if opts["require_email"] else "",
             )
         )
         say(message)
