@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlparse
 
+from dotenv import dotenv_values
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_brief
@@ -33,6 +35,7 @@ DESKTOP_COPIES = "Library/Application Support/Claude/claude-code"
 POLL_SECONDS = 1.0
 STOP_POLL_SECONDS = 0.3
 SKIPPED_EVENT = '{"type":"user"'
+TOKEN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN"
 
 REGIONS = {
     "us": "United States",
@@ -473,6 +476,14 @@ def find_builder(opts):
     return str(copies[0]) if copies else None
 
 
+def builder_environment(root=None):
+    environment = dict(os.environ)
+    stored = (dotenv_values(Path(root or ROOT) / ".env").get(TOKEN_VARIABLE) or "").strip()
+    if stored:
+        environment[TOKEN_VARIABLE] = stored
+    return environment
+
+
 def venv_python():
     windows = CODE / "venv" / "Scripts" / "python.exe"
     return "venv/Scripts/python.exe" if windows.exists() else "venv/bin/python"
@@ -713,7 +724,8 @@ def read_plan_usage(executable, seconds):
     command = [executable, "-p", "/usage", "--no-session-persistence", "--output-format", "json"]
     try:
         finished = subprocess.run(
-            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL
+            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL,
+            env=builder_environment(),
         )
     except (subprocess.TimeoutExpired, OSError):
         return {}
@@ -865,7 +877,8 @@ def run_builder(command, log_path, timeout_seconds, stop_event=None, cwd=None, p
     with open(reply_path, mode, encoding="utf-8") as reply_file, open(log_path, mode, encoding="utf-8") as log:
         try:
             process = subprocess.Popen(
-                command, cwd=str(cwd or CODE), stdout=reply_file, stderr=log, stdin=subprocess.DEVNULL
+                command, cwd=str(cwd or CODE), stdout=reply_file, stderr=log, stdin=subprocess.DEVNULL,
+                env=builder_environment(),
             )
         except OSError as error:
             return {
@@ -924,7 +937,8 @@ def check_builder(opts, settings=None):
     seconds = opts["builder"]["check_timeout_seconds"]
     try:
         finished = subprocess.run(
-            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL
+            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL,
+            env=builder_environment(),
         )
     except subprocess.TimeoutExpired:
         return {"state": "error", "path": executable, "message": "Claude Code did not answer within {} seconds.".format(seconds)}
