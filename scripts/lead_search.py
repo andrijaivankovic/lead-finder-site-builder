@@ -22,6 +22,10 @@ class SearchError(Exception):
     pass
 
 
+class SearchBusy(SearchError):
+    pass
+
+
 def merge_settings(base, override):
     for key, value in (override or {}).items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
@@ -143,6 +147,8 @@ def run_search(query, limit=None, source="auto", on_event=None, audit=None, plac
     else:
         try:
             result = overpass.search(query, limit, settings, on_event, place)
+        except overpass.ServersBusy as error:
+            raise SearchBusy(str(error))
         except overpass.SourceError as error:
             raise SearchError(str(error))
         result["source"] = "openstreetmap"

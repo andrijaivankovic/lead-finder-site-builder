@@ -64,7 +64,12 @@ in a message as one, and the autopilot leaves it alone.
 
 **Busy map servers.** The OpenStreetMap servers are free and often full. When
 all of them turn a search away, it waits `overpass.retry_wait_seconds` and
-tries them again, `overpass.retry_rounds` times in all, before giving up.
+tries them again, `overpass.retry_rounds` times in all. An autopilot run does
+not give up after that either: it waits a minute and runs the same search
+again, then two minutes, then four, up to ten between tries, for as long as
+the servers or the place lookup stay busy, and its page says so. Only **Stop**
+ends that. A search that fails for another reason, such as a city the map does
+not know, is skipped as before.
 
 **4. Gather photographs.** Once the tool knows the trade, for example a pizzeria
 or a dentist, it already knows what to look for. `config.yaml` holds a ready set

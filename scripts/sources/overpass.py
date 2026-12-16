@@ -23,6 +23,10 @@ class SourceError(Exception):
     pass
 
 
+class ServersBusy(SourceError):
+    pass
+
+
 def _geocode(place, country_code=""):
     params = {"q": place, "format": "json", "limit": GEOCODE_CANDIDATES, "addressdetails": 1}
     if country_code:
@@ -31,8 +35,8 @@ def _geocode(place, country_code=""):
         response = requests.get(NOMINATIM_URL, params=params, headers={"User-Agent": USER_AGENT}, timeout=30)
         response.raise_for_status()
         results = response.json()
-    except requests.RequestException as error:
-        raise SourceError("Could not reach the OpenStreetMap place lookup: {}".format(error))
+    except (requests.RequestException, ValueError) as error:
+        raise ServersBusy("Could not reach the OpenStreetMap place lookup: {}".format(error))
 
     for result in results:
         if result.get("class") not in AREA_CLASSES or result.get("osm_type") not in AREA_OFFSETS:
@@ -104,7 +108,7 @@ def _send_query(query_text, on_event=None, settings=None):
         data, last_error = _ask_servers(query_text, on_event)
         if data is not None:
             return data
-    raise SourceError(
+    raise ServersBusy(
         "No OpenStreetMap server finished the search. Last error: {}. These servers are free and "
         "frequently overloaded, so try again in a few minutes.".format(last_error)
     )
