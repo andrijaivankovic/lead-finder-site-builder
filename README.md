@@ -422,7 +422,10 @@ The **Autopilot** page does the whole job for a city:
    trade empty and it picks one from the trades ticked in the settings.
 2. It searches that city, and takes the best few businesses that fit the
    settings: not contacted before, not built before, by default without a
-   website and with a phone number to send the message to.
+   website and with a phone number to send the message to. Tick **Only
+   businesses with an email** to build only for the ones the Inbox can write
+   to. One search finds fewer of those, so it suits a mixed run, which goes
+   on to the next search until it has its sites.
 3. For each one it downloads stock photographs, then has Claude Code write the
    brief, build the site, check it, and draft the three messages, all with the
    answers from the **Settings** page instead of questions. Several businesses
@@ -583,6 +586,11 @@ sent, the same as **I sent it**. Writing to the same business again counts as
 the follow up. **New messages a day, at most**, under **Mailbox** on the
 Settings page, keeps a new mailbox inside its warm up plan; replies are never
 held back by it.
+
+When no search found the business's email, its card has a field for it
+instead. Type in the address you found yourself and press **Write email**: it
+is saved into the leads file, so a later search keeps it, and the drafted
+email opens ready to send the same way.
 
 ```bash
 ./run scripts/mail_account.py check

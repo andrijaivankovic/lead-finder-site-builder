@@ -243,6 +243,7 @@ autopilot:
   search_limit: 150
   only_without_website: true
   require_phone: true
+  require_email: false
   cities_from: us
   trades:
     - pizzeria

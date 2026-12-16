@@ -53,6 +53,7 @@ const parts = {
   perSearch: document.getElementById("set-per-search"),
   noWebsite: document.getElementById("set-no-website"),
   phone: document.getElementById("set-phone"),
+  requireEmail: document.getElementById("set-require-email"),
   trades: document.getElementById("set-trades"),
   faq: document.getElementById("set-faq"),
   careers: document.getElementById("set-careers"),
@@ -214,6 +215,7 @@ function renderSettings(data) {
   parts.perSearch.value = settings.sites_per_search;
   parts.noWebsite.checked = settings.only_without_website;
   parts.phone.checked = settings.require_phone;
+  parts.requireEmail.checked = settings.require_email;
   renderTrades(data);
   parts.faq.checked = settings.site.faq;
   parts.careers.checked = settings.site.careers;
@@ -640,6 +642,7 @@ function settingsPayload() {
     sites_per_search: parts.perSearch.value,
     only_without_website: parts.noWebsite.checked,
     require_phone: parts.phone.checked,
+    require_email: parts.requireEmail.checked,
     deploy: parts.deploy.checked,
     trades: [...parts.trades.querySelectorAll("input:checked")].map((box) => box.value),
     site: {

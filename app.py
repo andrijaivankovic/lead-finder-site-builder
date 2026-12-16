@@ -77,6 +77,18 @@ def site_sent():
     return jsonify({"sent_at": row["sent_at"], "follow_up_due": row["follow_up_due"]})
 
 
+@app.post("/api/sites/email")
+def site_email():
+    payload = request.get_json(silent=True) or {}
+    try:
+        address = dashboard.save_email(payload.get("place_id") or "", payload.get("email") or "")
+    except dashboard.LeadError as error:
+        return jsonify({"error": str(error)}), 400
+    except lead_store.FileLocked as error:
+        return jsonify({"error": str(error)}), 409
+    return jsonify({"email": address})
+
+
 @app.post("/api/sites/response")
 def site_response():
     payload = request.get_json(silent=True) or {}

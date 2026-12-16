@@ -417,6 +417,27 @@ def move_to_own_project(folder, settings=None):
     return deploy_site.deploy(found, settings, own=True)
 
 
+EMAIL_ADDRESS = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class LeadError(Exception):
+    pass
+
+
+def save_email(place_id, address, root=None):
+    root = root or ROOT
+    address = (address or "").strip()
+    if not EMAIL_ADDRESS.match(address):
+        raise LeadError("That does not look like an email address.")
+    saved = False
+    for path, rows in lead_files(root):
+        if any(row["place_id"] == place_id for row in rows):
+            saved = lead_store.update_fields(path, place_id, {"email": address}) or saved
+    if not saved:
+        raise LeadError("That business is in no leads file, so its email has nowhere to go.")
+    return address
+
+
 def record_response(place_id, response, root=None):
     if not response:
         raise outreach_log.OutreachError("Pick what they answered.")

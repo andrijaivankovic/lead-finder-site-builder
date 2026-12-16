@@ -422,7 +422,9 @@ the Sites page, **Send email** opens the drafted email for that business with
 its address filled in. One press of **Send** sends it from your mailbox and
 logs it, as **I sent it** would, so the follow up reminder starts. Sending to
 the same business again counts as the follow up. A reply from a business shows
-its name, and its answer can be logged from the message itself.
+its name, and its answer can be logged from the message itself. When the search
+found no email for a business, type the one you found into its card and press
+**Write email**: it is saved with the business and the same draft opens.
 
 Nothing is ever sent without you pressing **Send** on that one message. The
 autopilot never sends anything.
