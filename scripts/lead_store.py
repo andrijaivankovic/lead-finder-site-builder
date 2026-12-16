@@ -143,6 +143,9 @@ def merge(new_leads, existing_rows):
         if not (lead.get("website") or "").strip():
             row["website_score"] = ""
             row["website_problems"] = ""
+        elif lead.get("website_refused"):
+            row["website_score"] = ""
+            row["website_problems"] = ""
         elif lead.get("website_score") is not None:
             row["website_score"] = lead["website_score"]
             row["website_problems"] = "; ".join(lead.get("website_problems") or [])

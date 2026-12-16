@@ -55,6 +55,17 @@ A bad site scores lower than 60, which adds 30 points to that business and moves
 it up your list. So the ranking covers both people who have nothing and people
 who have something broken.
 
+"Does not open" means the address does not exist, nothing answers, or the
+server answers with an error page. Many sites, chains above all, turn away
+automated visitors on purpose, with a 403 or a dropped connection, while they
+open fine in a browser. The check names itself honestly and does not try to
+get past that, so such a site stays unscored and is never called broken or put
+in a message as one, and the autopilot leaves it alone.
+
+**Busy map servers.** The OpenStreetMap servers are free and often full. When
+all of them turn a search away, it waits `overpass.retry_wait_seconds` and
+tries them again, `overpass.retry_rounds` times in all, before giving up.
+
 **4. Gather photographs.** Once the tool knows the trade, for example a pizzeria
 or a dentist, it already knows what to look for. `config.yaml` holds a ready set
 of searches for each trade, split by where the photographs belong on the page:

@@ -57,7 +57,23 @@ def _attempts(url):
     return [secure, secure.replace("https://", "http://", 1)]
 
 
+UNREACHABLE_SIGNS = (
+    "NameResolutionError",
+    "Failed to resolve",
+    "nodename nor servname",
+    "Name or service not known",
+    "Connection refused",
+)
+
+
+def _unreachable(error):
+    if isinstance(error, requests.exceptions.ConnectTimeout):
+        return True
+    return any(sign in str(error) for sign in UNREACHABLE_SIGNS)
+
+
 def _fetch(url, options):
+    refused = False
     for candidate in _attempts(url):
         try:
             response = requests.get(
@@ -66,11 +82,17 @@ def _fetch(url, options):
                 timeout=options["timeout_seconds"],
                 allow_redirects=True,
             )
-            if response.status_code < 400:
-                return response
-        except requests.RequestException:
+        except requests.exceptions.ConnectionError as error:
+            refused = refused or not _unreachable(error)
             continue
-    return None
+        except requests.RequestException:
+            refused = True
+            continue
+        if response.status_code < 400:
+            return response, False
+        if response.status_code in options["refused_status_codes"]:
+            refused = True
+    return None, refused
 
 
 def _message(settings, key, **values):
@@ -139,13 +161,18 @@ def audit(url, settings):
         "load_seconds": None,
         "status_code": None,
         "reachable": False,
+        "refused": False,
         "email": "",
     }
 
     if not target:
         return result
 
-    response = _fetch(url, options)
+    response, refused = _fetch(url, options)
+    if response is None and refused:
+        result["score"] = None
+        result["refused"] = True
+        return result
     if response is None:
         result["problems"].append(_message(settings, "unreachable"))
         return result

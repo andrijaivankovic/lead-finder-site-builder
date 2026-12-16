@@ -20,6 +20,9 @@ def main():
     result = site_audit.audit(arguments.url, settings)
 
     print("\n{}".format(result["url"]))
+    if result["refused"]:
+        print("Not scored: the website refused the automated check, which says nothing about how it looks to a visitor.")
+        return
     print("Score: {} of 100".format(result["score"]))
 
     if result["status_code"]:
