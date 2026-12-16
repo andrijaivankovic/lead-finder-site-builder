@@ -422,10 +422,13 @@ The **Autopilot** page does the whole job for a city:
    trade empty and it picks one from the trades ticked in the settings.
 2. It searches that city, and takes the best few businesses that fit the
    settings: not contacted before, not built before, by default without a
-   website and with a phone number to send the message to. Tick **Only
-   businesses with an email** to build only for the ones the Inbox can write
-   to. One search finds fewer of those, so it suits a mixed run, which goes
-   on to the next search until it has its sites.
+   website and with a phone number to send the message to. Untick **Only
+   businesses without a website** and it also takes businesses whose website
+   the check scored below `audit.poor_website_below`, a broken one included,
+   and never one with a good website. Tick **Only businesses with an email**
+   to build only for the ones the Inbox can write to. One search finds fewer
+   of those, so it suits a mixed run, which goes on to the next search until
+   it has its sites.
 3. For each one it downloads stock photographs, then has Claude Code write the
    brief, build the site, check it, and draft the three messages, all with the
    answers from the **Settings** page instead of questions. Several businesses
