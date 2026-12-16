@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -718,18 +719,49 @@ def usage_windows(text, now=None):
     return found
 
 
-def read_plan_usage(executable, seconds):
-    if not executable:
-        return {}
-    command = [executable, "-p", "/usage", "--no-session-persistence", "--output-format", "json"]
+PROBE_SYSTEM_PROMPT = "Reply with OK."
+
+
+def _ask_builder(command, seconds, cwd):
     try:
         finished = subprocess.run(
-            command, cwd=str(CODE), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL,
+            command, cwd=str(cwd), capture_output=True, text=True, timeout=seconds, stdin=subprocess.DEVNULL,
             env=builder_environment(),
         )
     except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return finished.stdout or ""
+
+
+def probe_command(executable, model):
+    return [
+        executable, "-p", "OK", "--model", model, "--system-prompt", PROBE_SYSTEM_PROMPT, "--tools", "",
+        "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+        "--output-format", "stream-json", "--verbose",
+    ]
+
+
+def _streamed_windows(text):
+    for line in (text or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "rate_limit_event":
+            found = plan_windows(event.get("rate_limit_info"))
+            if found:
+                return found
+    return {}
+
+
+def read_plan_usage(executable, seconds, probe_model=""):
+    if not executable:
         return {}
-    return usage_windows(str(_parse_reply(finished.stdout).get("result") or ""))
+    shown = _ask_builder([executable, "-p", "/usage", "--no-session-persistence", "--output-format", "json"], seconds, CODE)
+    windows = usage_windows(str(_parse_reply(shown).get("result") or ""))
+    if windows or not probe_model:
+        return windows
+    return _streamed_windows(_ask_builder(probe_command(executable, probe_model), seconds, tempfile.gettempdir()))
 
 
 class PlanGate:
@@ -1255,7 +1287,8 @@ def execute(run, settings, stop_event, search=None, collect=None, build=None, bu
     if run.plan is None:
         checker = find_builder(opts) if building else ""
         seconds = opts["builder"]["check_timeout_seconds"]
-        run.plan = PlanGate(opts, check=(lambda: read_plan_usage(checker, seconds)) if checker else None)
+        probe = opts["builder"]["usage_probe_model"]
+        run.plan = PlanGate(opts, check=(lambda: read_plan_usage(checker, seconds, probe)) if checker else None)
     awake = _keep_awake(opts)
     try:
         return _execute(
@@ -1771,7 +1804,9 @@ def main():
         elif arguments.action == "check-builder":
             _print_json(check_builder(opts, settings))
         elif arguments.action == "plan-usage":
-            windows = read_plan_usage(find_builder(opts), opts["builder"]["check_timeout_seconds"])
+            windows = read_plan_usage(
+                find_builder(opts), opts["builder"]["check_timeout_seconds"], opts["builder"]["usage_probe_model"]
+            )
             _print_json({"windows": windows, "text": plan_usage({"unifiedWindows": windows}) or "Claude Code did not say."})
         else:
             if arguments.mixed:

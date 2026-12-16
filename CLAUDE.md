@@ -124,8 +124,11 @@ so anything a run writes outside its own business folder goes through
 The person keeps part of their Claude plan for their own work. Every build
 reads the plan usage Claude Code reports in its stream, the run also asks
 `claude -p /usage` every `autopilot.builder.usage_check_seconds`, which runs no
-model and costs nothing, and `PlanGate` in `scripts/autopilot.py` stops all of
-them at
+model and costs nothing. Under the long-lived `CLAUDE_CODE_OAUTH_TOKEN`
+`/usage` shows no plan numbers, so the run then sends a one-word
+`usage_probe_model` call with no tools and a one-line system prompt, about 900
+tokens, and reads the same numbers from its stream. `PlanGate` in
+`scripts/autopilot.py` stops all of them at
 `autopilot.builder.session_limit_percent` of the five-hour session or
 `weekly_limit_percent` of the week, even halfway through a site. They wait for
 that window to reset and carry on in the same session with `--resume`, so a
