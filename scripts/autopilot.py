@@ -315,6 +315,15 @@ def _known_facts(row):
     return sum(1 for column in ("address", "opening_hours") if (row.get(column) or "").strip())
 
 
+def weak_website(row, settings):
+    if not (row.get("website") or "").strip():
+        return True
+    try:
+        return float(str(row.get("website_score") or "").strip()) < settings["audit"]["poor_website_below"]
+    except ValueError:
+        return False
+
+
 def choose_candidates(rows, opts, settings, root=None, limit=None, skip=()):
     contacted = {row["place_id"] for row in outreach_log.load(root or ROOT)} | set(skip)
     ordered = sorted(
@@ -326,7 +335,7 @@ def choose_candidates(rows, opts, settings, root=None, limit=None, skip=()):
         folder = build_brief.folder_name(row.get("name") or "")
         if (row.get("status") or "").strip() or row["place_id"] in contacted or folder in folders:
             continue
-        if opts["only_without_website"] and (row.get("website") or "").strip():
+        if (row.get("website") or "").strip() and (opts["only_without_website"] or not weak_website(row, settings)):
             continue
         if opts["require_phone"] and not (row.get("phone") or "").strip():
             continue
@@ -1296,7 +1305,7 @@ def _execute(run, settings, opts, stop_event, search, collect, build, building, 
             "before{}{}{}.".format(
                 len(rows),
                 state["query"],
-                ", without a website" if opts["only_without_website"] else "",
+                ", without a website" if opts["only_without_website"] else ", without a website or with a weak one",
                 ", with a phone number" if opts["require_phone"] else "",
                 ", with an email" if opts["require_email"] else "",
             )
