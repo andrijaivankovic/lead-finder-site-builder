@@ -238,6 +238,8 @@ autopilot:
   sites_per_search: 2
   mixed_searches_per_site: 2
   mixed_failures_in_a_row: 3
+  busy_wait_seconds: 60
+  busy_wait_max_seconds: 600
   keep_awake: true
   deploy: true
   search_limit: 150

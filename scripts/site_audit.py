@@ -222,7 +222,7 @@ def audit(url, settings):
         result["problems"].append(_message(settings, problem_key, platform=platform))
 
     result["score"] = max(0, min(100, score))
-    result["email"] = site_emails.from_site(response, soup, settings, lambda page: _fetch(page, options))
+    result["email"] = site_emails.from_site(response, soup, settings, lambda page: _fetch(page, options)[0])
     return result
 
 

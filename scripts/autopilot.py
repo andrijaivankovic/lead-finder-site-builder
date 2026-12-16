@@ -1254,6 +1254,9 @@ def _search_or_stop(call, stop_event):
     def work():
         try:
             outcome["result"] = call()
+        except lead_search.SearchBusy as error:
+            outcome["error"] = str(error)
+            outcome["busy"] = True
         except lead_search.SearchError as error:
             outcome["error"] = str(error)
         except Exception as error:
@@ -1265,6 +1268,38 @@ def _search_or_stop(call, stop_event):
         if stop_event.wait(STOP_POLL_SECONDS):
             return None
     return outcome
+
+
+def _search_until_answered(call, stop_event, opts, on_wait=None):
+    attempt = 0
+    while True:
+        found = _search_or_stop(call, stop_event)
+        if found is None or not found.get("busy"):
+            return found
+        attempt += 1
+        seconds = min(opts["busy_wait_max_seconds"], opts["busy_wait_seconds"] * 2 ** (attempt - 1))
+        if on_wait is not None:
+            on_wait(attempt, seconds)
+        if stop_event.wait(seconds):
+            return None
+
+
+def _busy_note(run, say, what):
+    def note(attempt, seconds):
+        message = (
+            "The OpenStreetMap servers are full, so the search for {} tries again in {}, attempt {}. "
+            "It keeps trying until they answer, and Stop ends it.".format(what, _duration(seconds), attempt + 1)
+        )
+        run.update(message=message)
+        say(message)
+
+    return note
+
+
+def _duration(seconds):
+    if seconds < 90:
+        return "{} seconds".format(int(round(seconds)))
+    return "{} minutes".format(int(round(seconds / 60)))
 
 
 def _keep_awake(opts):
@@ -1324,7 +1359,10 @@ def _execute(run, settings, opts, stop_event, search, collect, build, building, 
     run.update(state="searching", message="Searching for {} in {}.".format(state["trade"], city["name"]))
     say(state["message"])
 
-    found = _search_or_stop(_searcher(search, city, state["trade"], opts), stop_event)
+    found = _search_until_answered(
+        _searcher(search, city, state["trade"], opts), stop_event, opts,
+        _busy_note(run, say, "{} in {}".format(state["trade"], city["name"])),
+    )
     if found is None:
         message = (
             "Stopped during the search. A search already sent to the server still finishes on its own, "
@@ -1410,7 +1448,10 @@ def _execute_mixed(run, settings, opts, stop_event, search, collect, build, buil
                 number, attempts, trade, city["name"], have, wanted
             ))
             say(state["message"])
-            found = _search_or_stop(_searcher(search, city, trade, opts), stop_event)
+            found = _search_until_answered(
+                _searcher(search, city, trade, opts), stop_event, opts,
+                _busy_note(run, say, "{} in {}".format(trade, city["name"])),
+            )
             if found is None:
                 stopped = True
                 break
