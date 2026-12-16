@@ -93,7 +93,24 @@ def _build_query(area_id, conditions):
     )
 
 
-def _send_query(query_text, on_event=None):
+def _send_query(query_text, on_event=None, settings=None):
+    retries = (settings or {}).get("overpass") or {"retry_rounds": 1, "retry_wait_seconds": 0}
+    last_error = None
+    for round_number in range(retries["retry_rounds"]):
+        if round_number:
+            if on_event:
+                on_event("Every OpenStreetMap server is busy, trying again in {} seconds".format(retries["retry_wait_seconds"]))
+            time.sleep(retries["retry_wait_seconds"])
+        data, last_error = _ask_servers(query_text, on_event)
+        if data is not None:
+            return data
+    raise SourceError(
+        "No OpenStreetMap server finished the search. Last error: {}. These servers are free and "
+        "frequently overloaded, so try again in a few minutes.".format(last_error)
+    )
+
+
+def _ask_servers(query_text, on_event=None):
     last_error = None
 
     for server in OVERPASS_SERVERS:
@@ -116,16 +133,13 @@ def _send_query(query_text, on_event=None):
 
         remark = str(data.get("remark") or "")
         if "runtime error" not in remark.lower():
-            return data
+            return data, None
         last_error = remark
         if on_event:
             on_event("{} gave up before finishing the search, trying the next server".format(host))
         time.sleep(2)
 
-    raise SourceError(
-        "No OpenStreetMap server finished the search. Last error: {}. These servers are free and "
-        "frequently overloaded, so try again in a few minutes.".format(last_error)
-    )
+    return None, last_error
 
 
 def _address_from_tags(tags):
@@ -220,7 +234,7 @@ def search(query, limit, settings, on_event=None, place=None):
         conditions = _name_conditions(term)
         method = "name"
 
-    data = _send_query(_build_query(area["area_id"], conditions), on_event)
+    data = _send_query(_build_query(area["area_id"], conditions), on_event, settings)
 
     leads = []
     seen = set()

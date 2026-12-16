@@ -92,7 +92,8 @@ def _audit_websites(leads, settings, on_event=None):
             continue
         lead["website_score"] = report["score"]
         lead["website_problems"] = report["problems"]
-        lead["website_is_poor"] = report["score"] < options["poor_website_below"]
+        lead["website_refused"] = report["refused"]
+        lead["website_is_poor"] = report["score"] is not None and report["score"] < options["poor_website_below"]
         if report.get("email") and not (lead.get("email") or "").strip():
             lead["email"] = report["email"]
 

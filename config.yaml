@@ -426,6 +426,7 @@ audit:
   very_slow_seconds: 9
   stale_after_years: 3
   poor_website_below: 60
+  refused_status_codes: [401, 403, 406, 429, 503]
   penalties:
     no_https: 15
     no_viewport: 30
@@ -483,6 +484,10 @@ site_emails:
   ignored_domains: [example.com, example.org, example.net, domain.com, yourdomain.com, yoursite.com, sentry.io, wixpress.com]
   dns_url: "https://cloudflare-dns.com/dns-query"
   dns_timeout_seconds: 8
+
+overpass:
+  retry_rounds: 3
+  retry_wait_seconds: 45
 
 osm_categories:
   picerija:
