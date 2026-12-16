@@ -552,6 +552,9 @@ the five-hour session and at 75% of the weekly limit, so the rest is there
 for your own work. It reads the same numbers `/usage` shows in Claude Code,
 once a minute, which runs no model and costs nothing, and it reads them before
 each site too, so it does not start one while you are over the line yourself.
+With the year-long token from SETUP section 4, `/usage` shows no plan
+numbers, so it sends Haiku one word instead, about 900 tokens a minute, or
+around a cent an hour at Haiku's prices.
 The builds going on stop where they are, even halfway through a site, and the
 run page says when the limit resets. A couple of
 minutes after that they carry on by themselves from where they stopped, in the
