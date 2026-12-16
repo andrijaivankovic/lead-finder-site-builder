@@ -323,9 +323,14 @@ its own login.
    `claude.app/Contents/MacOS/claude`.
 2. If nothing was found, install Claude Code for the terminal from
    **https://claude.com/claude-code**, then reload the page.
-3. Open Terminal and run that path in quotes, or just `claude` if you installed
-   it. It opens an interactive session.
-4. Type `/login` and follow the browser that opens. Then type `/exit`.
+3. Open Terminal and run that path in quotes followed by `setup-token`, or
+   just `claude setup-token` if you installed it. Sign in in the browser it
+   opens. Back in Terminal it prints a long token.
+4. Put that token into `.env` on its own line, `CLAUDE_CODE_OAUTH_TOKEN=`
+   followed by the token, and save. The autopilot reads it from there for
+   every site it builds, without a restart. It lasts a year, where a normal
+   login can run out within a day or two and stop a run at night halfway.
+   Treat it like a password: it lets anyone use your Claude plan.
 5. Back on the Settings page, press **Check Claude Code**. It asks Claude Code
    for one word, which uses a very small part of your Claude usage, and says
    whether it is ready.

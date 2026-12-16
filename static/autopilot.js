@@ -700,7 +700,7 @@ async function saveSettings(event) {
 function builderAdvice(result) {
   if (result.state === "ready") return result.message;
   if (result.state === "logged_out") {
-    return result.message + " Open Terminal, run \"" + result.path + "\" auth login, sign in in the browser it opens, then check again.";
+    return result.message + " Open Terminal, run \"" + result.path + "\" setup-token, sign in in the browser it opens, and put the token it prints into .env as CLAUDE_CODE_OAUTH_TOKEN=. It lasts a year, so runs at night keep working. Then check again.";
   }
   if (result.state === "missing") {
     return result.message + " Install Claude Code for the terminal and log in once, or fill in the command above. Until then a run stops after the photographs and gives you a command to paste.";
