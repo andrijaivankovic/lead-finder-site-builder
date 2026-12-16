@@ -72,7 +72,7 @@ each link with its `what` so the reader knows what it is before opening it.
 
 All three in the language the brief names under **Site language**.
 
-Every version must carry four things:
+Every version must carry five things:
 
 1. **One concrete detail about that specific business.** The neighbourhood, what
    they are known for, something from their reviews, something visible in the
@@ -87,6 +87,13 @@ Every version must carry four things:
    theirs. `brief.md` marks every photograph as either stock or the client's
    own: when the site uses their own, say that you used their pictures instead,
    and drop this point altogether when none of the images are stock.
+5. **Why they got the message, true to what is known.** When the brief's
+   **Existing website** says none, say they have no website of their own. When
+   it names one, never say they have none: give one or two of the problems
+   under **Why this business**, in plain words, as the reason a new one was
+   built, and say it can replace the current one at their own address. A site
+   the check could not score, or one scoring `audit.poor_website_below` or
+   more, is never called broken, slow or outdated.
 
 Tone: a student who builds sites, writing to a person. Relaxed, direct, no
 corporate vocabulary, no "dear sir or madam", no "revolutionise your online
