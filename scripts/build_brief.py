@@ -253,7 +253,7 @@ def _pitch(lead, problems):
         return "The business already has {}, and it fails on this: {}".format(
             lead["website"], " ".join(problems)
         )
-    if not str(lead.get("website_score") or "").strip():
+    if not _scored(lead):
         return "The business has {}, which has not been audited, so this site has to win on looks and clarity.".format(
             lead["website"]
         )
@@ -262,13 +262,18 @@ def _pitch(lead, problems):
     )
 
 
+def _scored(lead):
+    score = lead.get("website_score")
+    return score is not None and bool(str(score).strip())
+
+
 def _why(lead, problems):
     if problems:
         return _bullet_list(problems)
     website = (lead.get("website") or "").strip()
     if not website:
         return "- The business has no website at all.\n"
-    if not str(lead.get("website_score") or "").strip():
+    if not _scored(lead):
         return "- It has a website at {}, which has not been audited.\n".format(website)
     return "- It has a website at {}, and the audit found nothing wrong with it.\n".format(website)
 

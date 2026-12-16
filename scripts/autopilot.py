@@ -322,8 +322,11 @@ def _known_facts(row):
 def weak_website(row, settings):
     if not (row.get("website") or "").strip():
         return True
+    score = row.get("website_score")
+    if score is None or not str(score).strip():
+        return False
     try:
-        return float(str(row.get("website_score") or "").strip()) < settings["audit"]["poor_website_below"]
+        return float(str(score).strip()) < settings["audit"]["poor_website_below"]
     except ValueError:
         return False
 
