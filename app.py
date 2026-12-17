@@ -348,6 +348,7 @@ def autopilot_start():
             random_pick=bool(payload.get("random")),
             trade_text=payload.get("trade") or "",
             mixed=bool(payload.get("mixed")),
+            from_found=bool(payload.get("from_found")),
         )
     except autopilot.AutopilotError as error:
         return jsonify({"error": str(error)}), 409 if RUNNER.busy() else 400

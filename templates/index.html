@@ -236,8 +236,9 @@
     <input type="text" id="autopilot-trade" list="autopilot-trades" placeholder="Trade, or empty for a random one" autocomplete="off" spellcheck="false">
     <button type="submit" id="autopilot-start">Start</button>
     <button type="button" id="autopilot-mixed" class="secondary">Mixed run</button>
+    <button type="button" id="autopilot-found" class="secondary">From found</button>
   </form>
-  <p class="hint">A mixed run searches one trade and city after another, from the trades picked in the settings and the cities they name, and takes a few businesses from each search until it has its sites. Type a city or a trade first to keep it to that one.</p>
+  <p class="hint">A mixed run searches one trade and city after another, from the trades picked in the settings and the cities they name, and takes a few businesses from each search until it has its sites. From found searches nothing: it builds from the businesses earlier searches already found and nothing was built for yet, best first. Type a city or a trade first to keep either to that one.</p>
   <datalist id="autopilot-cities"></datalist>
   <datalist id="autopilot-trades"></datalist>
   <div class="status-line" id="autopilot-status"></div>

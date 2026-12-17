@@ -464,6 +464,15 @@ first to keep it to that city, or a trade to keep it to that trade. Building
 starts as soon as the first businesses are picked, while the searching goes
 on.
 
+**From found.** Every search keeps all the businesses it found, up to 150,
+while a run builds only a couple from each, so most of what earlier searches
+found is never looked at again. **From found** builds from those instead and
+searches nothing: it reads every leads file, takes the same fits a run would,
+at most **Sites from one search** from each earlier search, and builds the best
+of them first, **Sites per run** in all. The trade and city come from the
+file's name. Type a city or a trade first to keep it to that one. From a
+terminal: `./run scripts/autopilot.py run --found`.
+
 **Stop** ends a run at any point, the search included. A search already sent
 to the map server still finishes on its own, and its businesses appear on the
 Leads page.
