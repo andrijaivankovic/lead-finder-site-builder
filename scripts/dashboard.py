@@ -1,4 +1,6 @@
+import json
 import re
+import shutil
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -436,6 +438,65 @@ def save_email(place_id, address, root=None):
     if not saved:
         raise LeadError("That business is in no leads file, so its email has nowhere to go.")
     return address
+
+
+def _inside(path, parent):
+    try:
+        Path(path).resolve().relative_to(Path(parent).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _forget_in_runs(place_id, root):
+    runs = autopilot.runs_folder(root)
+    for path in sorted(runs.glob("*.json")):
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        kept = [item for item in state.get("candidates", []) if item.get("place_id") != place_id]
+        if len(kept) == len(state.get("candidates", [])):
+            continue
+        for item in state["candidates"]:
+            if item.get("place_id") != place_id or not item.get("log"):
+                continue
+            log = Path(item["log"])
+            for leftover in (log, autopilot.stream_path(log)):
+                if _inside(leftover, runs) and leftover.is_file():
+                    leftover.unlink()
+        state["candidates"] = kept
+        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def discard_site(folder, settings=None, root=None):
+    settings = settings or lead_search.load_settings()
+    root = root or ROOT
+    found = next((path for path in site_folders(settings) if folder and str(path) == folder), None)
+    if found is None:
+        raise LeadError("That folder is not one of your sites.")
+    facts = brief_facts(found)
+    place_id = facts.get("place_id", "")
+    files = lead_files(root)
+    lead = businesses(files).get(place_id, {})
+    name = lead.get("name") or facts.get("Name") or found.name
+    if _sent_to(outreach_log.load(root), place_id):
+        raise LeadError("{} has already been sent a message, so it is kept.".format(name))
+
+    taken_down = deploy_site.take_down(found, settings)
+    shutil.rmtree(found)
+    stock = autopilot.stock_folder(name, root)
+    if stock.is_dir() and _inside(stock, Path(root) / "assets" / "stock"):
+        shutil.rmtree(stock)
+    if place_id:
+        answers = autopilot.answers_file(place_id, root)
+        if answers.is_file():
+            answers.unlink()
+        _forget_in_runs(place_id, root)
+        for path, rows in files:
+            if any(row["place_id"] == place_id for row in rows):
+                lead_store.update_status(path, place_id, "no_contact")
+    return {"name": name, "taken_down": taken_down}
 
 
 def record_response(place_id, response, root=None):

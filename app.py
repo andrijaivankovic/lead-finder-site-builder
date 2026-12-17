@@ -89,6 +89,24 @@ def site_email():
     return jsonify({"email": address})
 
 
+@app.post("/api/sites/discard")
+def site_discard():
+    payload = request.get_json(silent=True) or {}
+    folder = payload.get("folder") or ""
+    live = RUNNER.run if RUNNER.busy() else None
+    if live is not None and any(item.get("folder") == folder for item in live.snapshot().get("candidates", [])):
+        return jsonify({"error": "That site belongs to the run going now. Stop it first, or wait for it to finish."}), 409
+    try:
+        result = dashboard.discard_site(folder)
+    except dashboard.LeadError as error:
+        return jsonify({"error": str(error)}), 400
+    except dashboard.deploy_site.DeployError as error:
+        return jsonify({"error": "Nothing was deleted, because Cloudflare did not take the address down: {}".format(error)}), 502
+    except lead_store.FileLocked as error:
+        return jsonify({"error": str(error)}), 409
+    return jsonify(result)
+
+
 @app.post("/api/sites/response")
 def site_response():
     payload = request.get_json(silent=True) or {}

@@ -583,6 +583,37 @@ function siteActions(site) {
   return line;
 }
 
+function discardButton(site) {
+  const block = element("div", "site-discard");
+  const button = element("button", "link-danger", "No contact found? Delete this site");
+  button.type = "button";
+  const note = element("p", "hint site-email-note");
+  button.addEventListener("click", async () => {
+    const sure = window.confirm(
+      "Delete " + site.name + " completely?\n\nThis takes its address off Cloudflare and deletes its site, photos, messages and every file for it on this Mac. It cannot be undone. The business is remembered as \"No contact found\" so the autopilot never builds it again."
+    );
+    if (!sure) return;
+    button.disabled = true;
+    button.textContent = "Deleting…";
+    note.textContent = "";
+    try {
+      await requestJson("/api/sites/discard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder: site.folder }),
+      });
+      await loadSites();
+      refreshNav();
+    } catch (error) {
+      note.textContent = error.message;
+      button.disabled = false;
+      button.textContent = "No contact found? Delete this site";
+    }
+  });
+  block.append(button, note);
+  return block;
+}
+
 function siteEmailForm(site) {
   const form = element("form", "site-email");
   const input = element("input");
@@ -741,6 +772,7 @@ function siteCard(site) {
   }
   body.append(siteActions(site));
   if (!site.email_to && site.place_id && site.email_draft) body.append(siteEmailForm(site));
+  if (!site.sent.length) body.append(discardButton(site));
   card.append(body);
 
   if (site.messages.length || site.contacts.length) siteDetail(site, card);
