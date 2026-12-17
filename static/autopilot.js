@@ -35,6 +35,7 @@ const parts = {
   trade: document.getElementById("autopilot-trade"),
   start: document.getElementById("autopilot-start"),
   mixed: document.getElementById("autopilot-mixed"),
+  found: document.getElementById("autopilot-found"),
   cityList: document.getElementById("autopilot-cities"),
   tradeList: document.getElementById("autopilot-trades"),
   status: document.getElementById("autopilot-status"),
@@ -391,6 +392,27 @@ async function startMixed() {
   }
 }
 
+async function startFromFound() {
+  await ensureAutopilot();
+  const city = parts.city.value.trim();
+  const trade = parts.trade.value.trim();
+  [parts.start, parts.mixed, parts.found].forEach((button) => (button.disabled = true));
+  say(parts.status, "Picking from the businesses already found.");
+  try {
+    const data = await requestJson("/api/autopilot/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_found: true, city, trade }),
+    });
+    say(parts.status, "Building from the businesses already found, best first, with no new search.");
+    await loadRuns(data.id);
+  } catch (error) {
+    say(parts.status, error.message, true);
+  } finally {
+    [parts.start, parts.mixed, parts.found].forEach((button) => (button.disabled = false));
+  }
+}
+
 async function loadRuns(preferred) {
   const data = await requestJson("/api/autopilot/runs");
   parts.runSelect.innerHTML = "";
@@ -438,7 +460,7 @@ async function showRun(runId, quietly) {
 }
 
 function runTitle(run) {
-  if (run.mixed) return run.query;
+  if (run.mixed || run.from_found) return run.query;
   const city = run.city.country ? run.city.name + ", " + run.city.country : run.city.name;
   return run.trade + " in " + city;
 }
@@ -485,7 +507,7 @@ function candidateCard(run, candidate) {
   const head = element("div", "candidate-head");
   const who = element("div");
   who.append(element("strong", "", candidate.name));
-  const facts = [run.mixed ? candidate.trade : "", candidate.address, candidate.phone].filter(Boolean).join(" · ");
+  const facts = [run.mixed || run.from_found ? candidate.trade : "", candidate.address, candidate.phone].filter(Boolean).join(" · ");
   if (facts) who.append(element("span", "candidate-facts", facts));
   head.append(who, element("span", "tag state-tag", STATE_TAGS[candidate.state] || candidate.state));
   card.append(head);
@@ -736,6 +758,7 @@ async function stopRun() {
 
 parts.form.addEventListener("submit", startRun);
 parts.mixed.addEventListener("click", startMixed);
+parts.found.addEventListener("click", startFromFound);
 parts.random.addEventListener("click", async () => {
   await ensureAutopilot();
   pickRandomCity();

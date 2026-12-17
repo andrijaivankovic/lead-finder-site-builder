@@ -288,6 +288,36 @@ def mixed_label(city, trade, plan):
     return "Mixed: {} trades across {} cities".format(trades, cities)
 
 
+FOUND_FILE = re.compile(r"^leads_(.+)\.csv$")
+
+
+def found_origin(file_name, opts):
+    match = FOUND_FILE.match(file_name)
+    if not match:
+        return None, ""
+    slug = match.group(1)
+    best = None
+    for city in opts["cities"]:
+        city_slug = lead_store.to_slug(city["name"], "")
+        if city_slug and slug.endswith("-" + city_slug) and (best is None or len(city_slug) > len(best[1])):
+            best = (city, city_slug)
+    if best is None:
+        return None, ""
+    trade_slug = slug[: -len(best[1]) - 1]
+    trade = next((name for name in opts["trades"] if lead_store.to_slug(name, "") == trade_slug), trade_slug.replace("-", " "))
+    return dict(best[0]), trade
+
+
+def found_label(city, trade):
+    if city and trade:
+        return "Already found: {} in {}".format(trade, city["name"])
+    if city:
+        return "Already found: every trade in {}".format(city["name"])
+    if trade:
+        return "Already found: {} in every city".format(trade)
+    return "Already found: every trade and city"
+
+
 def pick_trade(text, opts, rng=None):
     text = (text or "").strip()
     if text:
@@ -1072,7 +1102,7 @@ class Run:
             return json.loads(json.dumps(self.state))
 
 
-def new_run(city, trade, root=None, plan=None):
+def new_run(city, trade, root=None, plan=None, from_found=False):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_id = stamp
     number = 2
@@ -1086,8 +1116,9 @@ def new_run(city, trade, root=None, plan=None):
             "finished": "",
             "city": city or {},
             "trade": trade,
-            "query": mixed_label(city, trade, plan) if plan else "{} {}".format(trade, city["name"]),
+            "query": found_label(city, trade) if from_found else mixed_label(city, trade, plan) if plan else "{} {}".format(trade, city["name"]),
             "mixed": bool(plan),
+            "from_found": from_found,
             "plan": plan or [],
             "searches": [],
             "state": "searching",
@@ -1393,7 +1424,68 @@ def _searcher(search, city, trade, opts):
     return call
 
 
+def _same(text, wanted):
+    return lead_store.to_slug(text or "", "") == lead_store.to_slug(wanted or "", "")
+
+
+def found_candidates(opts, settings, city=None, trade="", root=None):
+    folder = lead_store.data_dir(root or ROOT)
+    picked, taken, looked_at = [], set(), 0
+    for name in lead_store.list_files(root or ROOT):
+        origin, file_trade = found_origin(name, opts)
+        if origin is None or (city and not _same(origin["name"], city["name"])) or (trade and not _same(file_trade, trade)):
+            continue
+        rows = lead_store.load_rows(folder / name)
+        looked_at += len(rows)
+        for row in choose_candidates(rows, opts, settings, limit=opts["sites_per_search"], skip=taken, root=root):
+            taken |= _taken_keys(row)
+            picked.append((row, origin, file_trade))
+    picked.sort(key=lambda item: (-_number(item[0].get("score")), -_known_facts(item[0]), (item[0].get("name") or "").lower()))
+    return picked, looked_at
+
+
+def _execute_from_found(run, settings, opts, stop_event, collect, build, building, say):
+    state = run.state
+    found, looked_at = found_candidates(opts, settings, state["city"] or None, state["trade"])
+    chosen = found[: opts["sites_per_run"]]
+    builder = (find_builder(opts) or "") if building else ""
+    run.update(
+        builder=builder,
+        found=looked_at,
+        candidates=[_candidate(row, city, trade) for row, city, trade in chosen],
+    )
+    if not chosen:
+        message = "None of the {} businesses already found fits the settings, or every one that fits is built.".format(looked_at)
+        say(message)
+        return run.update(state="done", message=message, finished=_now())
+    workers = max(1, min(opts["builder"]["parallel"], len(chosen)))
+    run.update(
+        state="building",
+        message="Picked {} of {} that fit, from {} businesses already found, building {} at a time.".format(
+            len(chosen), len(found), looked_at, workers
+        ),
+    )
+    say(state["message"])
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        jobs = [
+            pool.submit(_guarded_work, candidate, run, settings, opts, stop_event, collect, build, building, say)
+            for candidate in state["candidates"]
+        ]
+        for job in jobs:
+            job.result()
+    for candidate in state["candidates"]:
+        if candidate["state"] in ("waiting", "photos", "building", "paused"):
+            run.change(candidate, state="stopped")
+    return run.update(
+        state="stopped" if stop_event.is_set() else "done",
+        message=_outcome(state["candidates"], looked_at),
+        finished=_now(),
+    )
+
+
 def _execute(run, settings, opts, stop_event, search, collect, build, building, say):
+    if run.state.get("from_found"):
+        return _execute_from_found(run, settings, opts, stop_event, collect, build, building, say)
     if run.state.get("mixed"):
         return _execute_mixed(run, settings, opts, stop_event, search, collect, build, building, say)
     state = run.state
@@ -1578,13 +1670,16 @@ class Runner:
     def busy(self):
         return self.thread is not None and self.thread.is_alive()
 
-    def start(self, city_text="", random_pick=False, trade_text="", settings=None, mixed=False, **hooks):
+    def start(self, city_text="", random_pick=False, trade_text="", settings=None, mixed=False, from_found=False, **hooks):
         with self.lock:
             if self.busy():
                 raise AutopilotError("A run is already going. Stop it, or wait for it to finish.")
             settings = settings or lead_search.load_settings()
             opts = options(settings)
-            if mixed:
+            if from_found:
+                city = resolve_city(city_text, opts) if city_text.strip() else None
+                run = new_run(city, trade_text.strip(), from_found=True)
+            elif mixed:
                 city = resolve_city(city_text, opts) if city_text.strip() else None
                 trade = trade_text.strip()
                 run = new_run(city, trade, plan=mixed_plan(city, trade, opts))
@@ -1861,6 +1956,10 @@ def main():
     where.add_argument("--city", help="The city to search")
     where.add_argument("--random", action="store_true", help="Pick a random city from autopilot.cities")
     where.add_argument(
+        "--found", action="store_true",
+        help="Build from the businesses earlier searches found, best first, with no new search",
+    )
+    where.add_argument(
         "--mixed", action="store_true",
         help="Search one trade and city after another, from the settings, until the run has its sites",
     )
@@ -1895,7 +1994,11 @@ def main():
             )
             _print_json({"windows": windows, "text": plan_usage({"unifiedWindows": windows}) or "Claude Code did not say."})
         else:
-            if arguments.mixed:
+            if arguments.found:
+                city = resolve_city(arguments.mixed_city, opts) if arguments.mixed_city else None
+                run = new_run(city, arguments.trade.strip(), from_found=True)
+                print("\n{}\n".format(run.state["query"]))
+            elif arguments.mixed:
                 city = resolve_city(arguments.mixed_city, opts) if arguments.mixed_city else None
                 run = new_run(city, arguments.trade.strip(), plan=mixed_plan(city, arguments.trade.strip(), opts))
                 print("\n{}\n".format(run.state["query"]))
