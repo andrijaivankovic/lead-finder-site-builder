@@ -355,6 +355,15 @@ def autopilot_start():
     return jsonify({"id": state["id"]})
 
 
+@app.post("/api/autopilot/runs/<run_id>/continue")
+def autopilot_continue(run_id):
+    try:
+        state = RUNNER.carry_on(run_id)
+    except autopilot.AutopilotError as error:
+        return jsonify({"error": str(error)}), 409 if RUNNER.busy() else 400
+    return jsonify({"id": state["id"]})
+
+
 @app.post("/api/autopilot/stop")
 def autopilot_stop():
     return jsonify({"stopping": RUNNER.stop()})

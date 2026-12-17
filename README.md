@@ -473,6 +473,12 @@ of them first, **Sites per run** in all. The trade and city come from the
 file's name. Type a city or a trade first to keep it to that one. From a
 terminal: `./run scripts/autopilot.py run --found`.
 
+**Continue.** A run that was stopped, or cut off because the page was closed
+or restarted, perhaps while it waited for the plan to reset, shows **Continue
+the unfinished sites**. Each site that has a Claude Code session carries on in
+it from where it stopped; the others start over. From a terminal:
+`./run scripts/autopilot.py continue 20261217-230505`.
+
 **Stop** ends a run at any point, the search included. A search already sent
 to the map server still finishes on its own, and its businesses appear on the
 Leads page.

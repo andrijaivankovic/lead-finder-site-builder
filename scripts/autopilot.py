@@ -65,6 +65,8 @@ EFFORTS = {
     "max": "Max",
 }
 ACTIVE_STATES = {"searching", "building"}
+UNFINISHED_STATES = {"paused", "stopped", "waiting", "photos", "building"}
+CONTINUABLE_RUNS = {"interrupted", "stopped", "failed", "done"}
 
 UNATTENDED = """You are running unattended. The autopilot in the lead-finder browser page
 started you, nobody reads this session while it runs, and nobody will answer a
@@ -1182,7 +1184,7 @@ def _lost_session(outcome):
     return not outcome.get("ok") and "no conversation found" in str(outcome.get("result") or "").lower()
 
 
-def _build_one(candidate, run, settings, opts, stop_event, build, say=None):
+def _build_one(candidate, run, settings, opts, stop_event, build, say=None, resume_from=""):
     say = say or (lambda text: None)
     log = runs_folder() / run.state["id"] / "{}.log".format(lead_store.to_slug(candidate["place_id"], "lead"))
     plan = run.plan or PlanGate(opts)
@@ -1190,7 +1192,7 @@ def _build_one(candidate, run, settings, opts, stop_event, build, say=None):
 
     prompt = render_prompt(candidate["place_id"], settings)
     needs_a_build = STACKS[opts["site"]["stack"]]["needs_a_build"]
-    session, started = "", False
+    session, started = resume_from, bool(resume_from)
     while True:
         if not plan.wait_open(stop_event, lambda block: _pause_run(run, block, say)):
             run.change(candidate, state="stopped", session_id=session)
@@ -1386,7 +1388,47 @@ def tidy_up(settings, root=None, now=None):
     return removed
 
 
-def execute(run, settings, stop_event, search=None, collect=None, build=None, building=True, report=None):
+def unfinished(run):
+    return [candidate for candidate in run.state.get("candidates", []) if candidate.get("state") in UNFINISHED_STATES]
+
+
+def _carry_on(candidate, run, settings, opts, stop_event, collect, build, say):
+    try:
+        session = candidate.get("session_id") or ""
+        if session and candidate.get("folder") and Path(candidate["folder"]).is_dir():
+            say("{}: carrying on in the same session".format(candidate["name"]))
+            _build_one(candidate, run, settings, opts, stop_event, build, say, resume_from=session)
+            say("{}: {}".format(candidate["name"], candidate["state"]))
+        else:
+            _work_on(candidate, run, settings, opts, stop_event, collect, build, True, say)
+    except Exception as error:
+        run.change(candidate, state="failed", problems=["Unexpected failure: {}".format(error)])
+
+
+def _execute_continue(run, settings, opts, stop_event, collect, build, say):
+    left = unfinished(run)
+    run.update(builder=find_builder(opts) or run.state.get("builder", ""))
+    if not run.state["builder"]:
+        message = "No Claude Code was found, so nothing could carry on. Check it on the Settings page."
+        return run.update(state="failed", message=message, finished=_now())
+    workers = max(1, min(opts["builder"]["parallel"], len(left)))
+    run.update(state="building", message="Carrying on with {} unfinished, {} at a time.".format(len(left), workers))
+    say(run.state["message"])
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        jobs = [pool.submit(_carry_on, candidate, run, settings, opts, stop_event, collect, build, say) for candidate in left]
+        for job in jobs:
+            job.result()
+    for candidate in run.state["candidates"]:
+        if candidate["state"] in ("waiting", "photos", "building", "paused"):
+            run.change(candidate, state="stopped")
+    return run.update(
+        state="stopped" if stop_event.is_set() else "done",
+        message=_outcome(run.state["candidates"], run.state.get("found") or len(run.state["candidates"])),
+        finished=_now(),
+    )
+
+
+def execute(run, settings, stop_event, search=None, collect=None, build=None, building=True, report=None, carry_on=False):
     opts = options(settings)
     if run.plan is None:
         checker = find_builder(opts) if building else ""
@@ -1395,6 +1437,8 @@ def execute(run, settings, stop_event, search=None, collect=None, build=None, bu
         run.plan = PlanGate(opts, check=(lambda: read_plan_usage(checker, seconds, probe)) if checker else None)
     awake = _keep_awake(opts)
     try:
+        if carry_on:
+            return _execute_continue(run, settings, opts, stop_event, collect, build or run_builder, report or (lambda text: None))
         return _execute(
             run, settings, opts, stop_event, search, collect, build or run_builder, building, report or (lambda text: None)
         )
@@ -1693,6 +1737,25 @@ class Runner:
             self.thread.start()
             return run.state
 
+    def carry_on(self, run_id, settings=None, **hooks):
+        with self.lock:
+            if self.busy():
+                raise AutopilotError("A run is already going. Stop it, or wait for it to finish.")
+            run = load_run(run_id)
+            if run is None:
+                raise AutopilotError("That run is not on this computer.")
+            if run.state.get("state") not in CONTINUABLE_RUNS or not unfinished(run):
+                raise AutopilotError("Nothing in this run is left to finish.")
+            settings = settings or lead_search.load_settings()
+            run.update(finished="", paused_until="", state="building")
+            self.stop_event = threading.Event()
+            self.run_id = run.state["id"]
+            self.run = run
+            hooks["carry_on"] = True
+            self.thread = threading.Thread(target=self._guarded, args=(run, settings, hooks), daemon=True)
+            self.thread.start()
+            return run.state
+
     def _guarded(self, run, settings, hooks):
         try:
             execute(run, settings, self.stop_event, **hooks)
@@ -1970,6 +2033,8 @@ def main():
     )
 
     commands.add_parser("check-builder", help="Ask Claude Code for one word to see whether it can build")
+    continue_command = commands.add_parser("continue", help="Carry on with the unfinished sites of a run that stopped")
+    continue_command.add_argument("run_id", help="The run, such as 20261217-230505")
     commands.add_parser("plan-usage", help="Print how much of the Claude plan is used, the way /usage shows it")
     commands.add_parser("tidy", help="Delete the stock copies of finished sites and logs older than keep_logs_days")
     arguments = parser.parse_args()
@@ -1986,6 +2051,12 @@ def main():
             _print_json({"removed": drop_photos(arguments.place_id, arguments.files)})
         elif arguments.action == "check-builder":
             _print_json(check_builder(opts, settings))
+        elif arguments.action == "continue":
+            runner = Runner()
+            runner.carry_on(arguments.run_id, settings, report=lambda text: print("  " + text))
+            runner.wait()
+            run = load_run(arguments.run_id)
+            print("\n{}\n".format(run.state["message"]))
         elif arguments.action == "tidy":
             _print_json(tidy_up(settings))
         elif arguments.action == "plan-usage":

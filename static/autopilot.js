@@ -1,4 +1,6 @@
 const ACTIVE_RUN_STATES = ["searching", "building"];
+const UNFINISHED_STATES = ["paused", "stopped", "waiting", "photos", "building"];
+const CONTINUABLE_RUNS = ["interrupted", "stopped", "failed", "done"];
 const POLL_ACTIVE_MS = 3000;
 const POLL_WAITING_MS = 10000;
 
@@ -45,6 +47,7 @@ const parts = {
   runMessage: document.getElementById("run-message"),
   runUsage: document.getElementById("run-usage"),
   runStop: document.getElementById("run-stop"),
+  runContinue: document.getElementById("run-continue"),
   runCandidates: document.getElementById("run-candidates"),
   runSelect: document.getElementById("run-select"),
   settingsForm: document.getElementById("settings-form"),
@@ -473,6 +476,10 @@ function renderRun(run) {
   parts.runMessage.textContent = label + " · " + (run.message || "") + builderProblem;
   parts.runUsage.textContent = run.plan_usage || "";
   parts.runStop.hidden = !ACTIVE_RUN_STATES.includes(run.state);
+  const left = run.candidates.filter((candidate) => UNFINISHED_STATES.includes(candidate.state)).length;
+  parts.runContinue.hidden = !CONTINUABLE_RUNS.includes(run.state) || left === 0;
+  parts.runContinue.disabled = false;
+  parts.runContinue.textContent = left === 1 ? "Continue the unfinished site" : "Continue the " + left + " unfinished sites";
   if (parts.runStop.hidden) {
     parts.runStop.disabled = false;
     parts.runStop.textContent = "Stop";
@@ -743,6 +750,18 @@ async function checkBuilder() {
   }
 }
 
+async function continueRun() {
+  parts.runContinue.disabled = true;
+  parts.runContinue.textContent = "Starting";
+  try {
+    await requestJson("/api/autopilot/runs/" + encodeURIComponent(autopilot.runId) + "/continue", { method: "POST" });
+    await loadRuns(autopilot.runId);
+  } catch (error) {
+    say(parts.status, error.message, true);
+    parts.runContinue.disabled = false;
+  }
+}
+
 async function stopRun() {
   parts.runStop.disabled = true;
   parts.runStop.textContent = "Stopping";
@@ -757,6 +776,7 @@ async function stopRun() {
 }
 
 parts.form.addEventListener("submit", startRun);
+parts.runContinue.addEventListener("click", continueRun);
 parts.mixed.addEventListener("click", startMixed);
 parts.found.addEventListener("click", startFromFound);
 parts.random.addEventListener("click", async () => {
