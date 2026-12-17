@@ -1622,6 +1622,13 @@ td button {
   font-size: 17px;
 }
 
+.run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .run-head .hint {
   margin-top: 4px;
 }
