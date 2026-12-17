@@ -586,9 +586,9 @@ folder, mostly photographs, the same photographs again as the stock copy in
 `assets/stock`, and a few MB of Claude Code logs. When a run ends it deletes the
 stock copy of every site that has its page and its messages, since the site
 folder holds its own copies, and run logs older than
-`autopilot.keep_logs_days`, 30 by default. `autopilot.delete_stock_copy_when_built`
-turns the first off. `./run scripts/autopilot.py tidy` does the same at any
-time.
+`autopilot.keep_logs_days`, 30 by default.
+`autopilot.delete_stock_copy_when_built` turns the first off.
+`./run scripts/autopilot.py tidy` does the same at any time.
 
 The same runs from a terminal:
 
