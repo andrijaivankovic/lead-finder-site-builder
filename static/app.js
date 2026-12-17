@@ -3,6 +3,7 @@ const STATUS_LABELS = {
   contacted: "Contacted",
   declined: "Declined",
   accepted: "Accepted",
+  no_contact: "No contact found",
 };
 
 const NUMERIC_COLUMNS = ["score", "rating", "review_count", "website_score"];

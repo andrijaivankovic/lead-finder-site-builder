@@ -614,6 +614,16 @@ instead. Type in the address you found yourself and press **Write email**: it
 is saved into the leads file, so a later search keeps it, and the drafted
 email opens ready to send the same way.
 
+When you cannot find any way to reach a business, **No contact found? Delete
+this site** on its card removes it for good, after you confirm. It takes the
+demo address off Cloudflare, removing its deployments from the shared
+project, or deleting the project when the site has one of its own. Then it
+deletes the site folder, its stock photographs, its saved answers and its
+entries and logs in the autopilot runs. The business stays in the leads file
+marked **No contact found**, so no run builds it again. If Cloudflare refuses,
+nothing is deleted. A business you have already written to cannot be deleted
+this way.
+
 ```bash
 ./run scripts/mail_account.py check
 ```

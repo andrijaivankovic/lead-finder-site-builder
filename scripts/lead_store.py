@@ -31,7 +31,7 @@ COLUMNS = [
 
 CONTACT_FIELDS = ["email", "instagram", "facebook"]
 
-STATUSES = ["", "contacted", "declined", "accepted"]
+STATUSES = ["", "contacted", "declined", "accepted", "no_contact"]
 
 CYRILLIC_TO_LATIN = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "ђ": "dj", "е": "e",

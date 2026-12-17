@@ -378,6 +378,48 @@ def deploy(folder, settings, wanted_name="", own=False):
     return record
 
 
+def branch_deployments(account, name, branch, key, options):
+    path = "/accounts/{}/pages/projects/{}/deployments".format(account, name)
+    found = []
+    for page in range(1, options["list_pages_at_most"] + 1):
+        listed = _api(
+            "GET", path, key, options, "listing the deployments",
+            params={"env": "preview", "page": page, "per_page": options["list_page_size"]},
+        ) or []
+        for deployment in listed:
+            trigger = (deployment.get("deployment_trigger") or {}).get("metadata") or {}
+            if trigger.get("branch") == branch:
+                found.append(deployment)
+        if len(listed) < options["list_page_size"]:
+            break
+    return found
+
+
+def take_down(folder, settings):
+    record = read_record(folder)
+    if record.get("host") != HOST or not record.get("project"):
+        return 0
+    options = settings["deploy"]
+    name, branch = record["project"], record.get("branch") or ""
+    if not branch and name == shared_project(options):
+        raise DeployError("{} is the shared project every demo lives in, so it is never deleted.".format(name))
+    key = token()
+    account = account_id(key, options)
+    if find_project(account, name, key, options) is None:
+        return 0
+    if not branch:
+        _api("DELETE", "/accounts/{}/pages/projects/{}".format(account, name), key, options, "deleting the project")
+        return 1
+    removed = 0
+    for deployment in branch_deployments(account, name, branch, key, options):
+        _api(
+            "DELETE", "/accounts/{}/pages/projects/{}/deployments/{}".format(account, name, deployment["id"]),
+            key, options, "removing the demo", params={"force": "true"},
+        )
+        removed += 1
+    return removed
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
