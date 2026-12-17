@@ -241,6 +241,8 @@ autopilot:
   busy_wait_seconds: 60
   busy_wait_max_seconds: 600
   keep_awake: true
+  delete_stock_copy_when_built: true
+  keep_logs_days: 30
   deploy: true
   search_limit: 150
   only_without_website: true

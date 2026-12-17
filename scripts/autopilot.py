@@ -1320,6 +1320,41 @@ def _keep_awake(opts):
         return None
 
 
+def _finished_sites(settings):
+    base = build_brief.output_dir(settings)
+    if not base.is_dir():
+        return set()
+    return {
+        lead_store.to_slug(folder.name, "")
+        for folder in base.iterdir()
+        if folder.is_dir() and (folder / "brief.md").is_file() and check_site.entry_page(folder) and messages(folder)
+    }
+
+
+def tidy_up(settings, root=None, now=None):
+    root = Path(root or ROOT)
+    opts = options(settings, root)
+    removed = {"stock_copies": [], "log_files": 0}
+    stock_root = root / "assets" / "stock"
+    if opts["delete_stock_copy_when_built"] and stock_root.is_dir():
+        finished = _finished_sites(settings)
+        for folder in sorted(stock_root.iterdir()):
+            if folder.is_dir() and folder.name in finished:
+                shutil.rmtree(folder)
+                removed["stock_copies"].append(folder.name)
+    oldest = (now if now is not None else time.time()) - opts["keep_logs_days"] * 86400
+    runs = runs_folder(root)
+    if runs.is_dir():
+        for folder in sorted(path for path in runs.iterdir() if path.is_dir()):
+            for path in folder.iterdir():
+                if path.is_file() and path.suffix in (".log", ".jsonl") and path.stat().st_mtime < oldest:
+                    path.unlink()
+                    removed["log_files"] += 1
+            if not any(folder.iterdir()):
+                folder.rmdir()
+    return removed
+
+
 def execute(run, settings, stop_event, search=None, collect=None, build=None, building=True, report=None):
     opts = options(settings)
     if run.plan is None:
@@ -1335,6 +1370,10 @@ def execute(run, settings, stop_event, search=None, collect=None, build=None, bu
     finally:
         if awake is not None:
             awake.terminate()
+        try:
+            tidy_up(settings)
+        except OSError:
+            pass
 
 
 def _searcher(search, city, trade, opts):
@@ -1833,6 +1872,7 @@ def main():
 
     commands.add_parser("check-builder", help="Ask Claude Code for one word to see whether it can build")
     commands.add_parser("plan-usage", help="Print how much of the Claude plan is used, the way /usage shows it")
+    commands.add_parser("tidy", help="Delete the stock copies of finished sites and logs older than keep_logs_days")
     arguments = parser.parse_args()
 
     try:
@@ -1847,6 +1887,8 @@ def main():
             _print_json({"removed": drop_photos(arguments.place_id, arguments.files)})
         elif arguments.action == "check-builder":
             _print_json(check_builder(opts, settings))
+        elif arguments.action == "tidy":
+            _print_json(tidy_up(settings))
         elif arguments.action == "plan-usage":
             windows = read_plan_usage(
                 find_builder(opts), opts["builder"]["check_timeout_seconds"], opts["builder"]["usage_probe_model"]
