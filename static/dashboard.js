@@ -764,7 +764,15 @@ function siteCard(site) {
 
   const body = element("div", "site-body");
   const title = element("div", "site-title");
-  title.append(element("h3", "", site.name));
+  const heading = element("h3", "", site.name);
+  if (site.mark) {
+    const check = element("span", "site-mark", "✓");
+    check.title = "Built by " + site.mark;
+    check.setAttribute("role", "img");
+    check.setAttribute("aria-label", check.title);
+    heading.append(check);
+  }
+  title.append(heading);
   if (site.address) title.append(element("p", "site-address", site.address));
   body.append(title, siteSteps(site));
   if (site.live_url && !site.live_public) {

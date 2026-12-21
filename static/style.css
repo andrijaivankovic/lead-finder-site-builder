@@ -2026,6 +2026,13 @@ td button {
   letter-spacing: -0.01em;
 }
 
+.site-mark {
+  margin-left: 6px;
+  color: var(--green);
+  font-size: 14px;
+  cursor: help;
+}
+
 .site-address {
   margin: 2px 0 0;
   font-size: 13px;

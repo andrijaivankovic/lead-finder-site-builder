@@ -479,6 +479,11 @@ the unfinished sites**. Each site that has a Claude Code session carries on in
 it from where it stopped; the others start over. From a terminal:
 `./run scripts/autopilot.py continue 20261217-230505`.
 
+**Telling one run's sites apart.** To compare models, put a run's id, such as
+`20261221-225228`, in `dashboard.marked_runs` in `config.local.yaml`. The
+sites that run finished get a small check mark by their name on the Sites
+page, which names the model that built them. Other runs get none.
+
 **Stop** ends a run at any point, the search included. A search already sent
 to the map server still finishes on its own, and its businesses appear on the
 Leads page.

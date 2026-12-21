@@ -8,6 +8,7 @@ protection:
 
 dashboard:
   recent_events: 8
+  marked_runs: []
 
 scoring:
   no_website: 50

@@ -142,6 +142,17 @@ def run_niches(runs):
     return found
 
 
+def run_marks(runs, marked):
+    wanted = {str(run_id) for run_id in marked or []}
+    return {
+        candidate["place_id"]: ", ".join(candidate.get("models") or []) or state["id"]
+        for state in runs
+        if state.get("id") in wanted
+        for candidate in state.get("candidates", [])
+        if candidate.get("state") in ("done", "attention")
+    }
+
+
 def _email_draft(written):
     found = next((item["text"] for item in written if item["title"].lower() == "email"), "")
     if not found:
@@ -150,7 +161,7 @@ def _email_draft(written):
     return {"subject": subject, "body": body}
 
 
-def site(folder, settings, known, log, country_codes, niches=None):
+def site(folder, settings, known, log, country_codes, niches=None, marks=None):
     facts = brief_facts(folder)
     place_id = facts.get("place_id", "")
     lead = known.get(place_id, {})
@@ -184,6 +195,7 @@ def site(folder, settings, known, log, country_codes, niches=None):
         live_url=published.get("url", ""),
         live_public=bool(published.get("public")),
         demo_branch=published.get("branch") or "",
+        mark=(marks or {}).get(place_id, ""),
         trade=niche.get("trade") or lead.get("category") or "",
         city=niche.get("city") or _city(address),
         response=next((item["response"] for item in sent if item["response"]), ""),
@@ -209,7 +221,8 @@ def gather(settings=None, runner=None, root=None):
         for candidate in state.get("candidates", [])
     }
     niches = run_niches(runs)
-    sites = [site(folder, settings, known, log, country_codes, niches) for folder in site_folders(settings)]
+    marks = run_marks(runs, settings["dashboard"]["marked_runs"])
+    sites = [site(folder, settings, known, log, country_codes, niches, marks) for folder in site_folders(settings)]
     sites.sort(key=lambda item: item["updated"], reverse=True)
     return {"settings": settings, "files": files, "businesses": known, "log": log, "runs": runs, "sites": sites}
 
