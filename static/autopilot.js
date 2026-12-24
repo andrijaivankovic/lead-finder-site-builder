@@ -468,6 +468,11 @@ function runTitle(run) {
   return run.trade + " in " + city;
 }
 
+function isUnfinished(candidate) {
+  const neverStarted = candidate.state === "failed" && !candidate.folder;
+  return neverStarted || UNFINISHED_STATES.includes(candidate.state);
+}
+
 function renderRun(run) {
   parts.runPanel.hidden = false;
   parts.runTitle.textContent = runTitle(run);
@@ -476,7 +481,7 @@ function renderRun(run) {
   parts.runMessage.textContent = label + " · " + (run.message || "") + builderProblem;
   parts.runUsage.textContent = run.plan_usage || "";
   parts.runStop.hidden = !ACTIVE_RUN_STATES.includes(run.state);
-  const left = run.candidates.filter((candidate) => UNFINISHED_STATES.includes(candidate.state)).length;
+  const left = run.candidates.filter(isUnfinished).length;
   parts.runContinue.hidden = !CONTINUABLE_RUNS.includes(run.state) || left === 0;
   parts.runContinue.disabled = false;
   parts.runContinue.textContent = left === 1 ? "Continue the unfinished site" : "Continue the " + left + " unfinished sites";
@@ -519,7 +524,8 @@ function candidateCard(run, candidate) {
   head.append(who, element("span", "tag state-tag", STATE_TAGS[candidate.state] || candidate.state));
   card.append(head);
 
-  card.append(element("p", "hint", CANDIDATE_TEXT[candidate.state] || ""));
+  const waitingNote = candidate.state === "photos" ? candidate.note : "";
+  card.append(element("p", "hint", waitingNote || CANDIDATE_TEXT[candidate.state] || ""));
   const work = workLine(candidate);
   if (work) card.append(element("p", "work-line", work));
 

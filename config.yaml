@@ -240,6 +240,8 @@ autopilot:
   mixed_failures_in_a_row: 3
   busy_wait_seconds: 60
   busy_wait_max_seconds: 600
+  photo_wait_seconds: 300
+  photo_wait_max_seconds: 7200
   keep_awake: true
   delete_stock_copy_when_built: true
   keep_logs_days: 30

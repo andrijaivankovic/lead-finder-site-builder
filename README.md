@@ -476,8 +476,10 @@ terminal: `./run scripts/autopilot.py run --found`.
 **Continue.** A run that was stopped, or cut off because the page was closed
 or restarted, perhaps while it waited for the plan to reset, shows **Continue
 the unfinished sites**. Each site that has a Claude Code session carries on in
-it from where it stopped; the others start over. From a terminal:
-`./run scripts/autopilot.py continue 20261217-230505`.
+it from where it stopped; the others start over. Sites that could not be
+prepared, for example because their photographs never arrived, count as
+unfinished too. One that another run has built in the meantime is not built
+again. From a terminal: `./run scripts/autopilot.py continue 20261217-230505`.
 
 **Stop** ends a run at any point, the search included. A search already sent
 to the map server still finishes on its own, and its businesses appear on the
@@ -576,7 +578,11 @@ would, and takes several minutes. Building several at once uses no more in
 total, it only uses it sooner, so a plan near its five-hour limit can run out
 in the middle of a run. **Sites per run** and **Sites built at the same time**
 on the Settings page keep that in hand. Pexels costs four to eight calls per
-business, as always.
+business, as always, and allows 200 an hour, which is about 35 sites. A longer
+run that uses them up waits and asks again every `autopilot.photo_wait_seconds`,
+and its cards say so. After `autopilot.photo_wait_max_seconds` it gives up on
+that site, since the hourly limit has freed up by then and only the monthly one
+is left to blame.
 
 **A run leaves part of your plan free for you.** It pauses itself at 75% of
 the five-hour session and at 75% of the weekly limit, so the rest is there

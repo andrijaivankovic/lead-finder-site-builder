@@ -21,6 +21,10 @@ class StockPhotoError(Exception):
     pass
 
 
+class StockBusy(StockPhotoError):
+    pass
+
+
 def _api_key():
     load_dotenv(ROOT / ".env")
     key = (os.getenv("PEXELS_API_KEY") or "").strip()
@@ -40,7 +44,7 @@ def _search(query, key, options):
         if response.status_code == 401:
             raise StockPhotoError("Pexels rejected the key. Check PEXELS_API_KEY in .env.")
         if response.status_code == 429:
-            raise StockPhotoError("Pexels rate limit reached (200 calls per hour). Wait and retry.")
+            raise StockBusy("Pexels rate limit reached (200 calls per hour). Wait and retry.")
         response.raise_for_status()
     except requests.RequestException as error:
         raise StockPhotoError("Pexels did not respond: {}".format(error))
