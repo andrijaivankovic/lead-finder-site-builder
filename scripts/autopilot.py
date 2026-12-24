@@ -92,6 +92,10 @@ class AutopilotError(Exception):
     pass
 
 
+class PhotosBusy(AutopilotError):
+    pass
+
+
 def settings_file(root=None):
     return lead_store.data_dir(root or ROOT) / "autopilot_settings.json"
 
@@ -417,6 +421,8 @@ def prepare(place_id, city=None, trade="", settings=None, collect=None, on_event
         try:
             plan = _photo_plan(lead.get("category") or "", trade, lead["name"], settings)
             (collect or find_stock_photos.collect)(plan, folder, settings, on_event)
+        except find_stock_photos.StockBusy as error:
+            raise PhotosBusy(str(error))
         except find_stock_photos.StockPhotoError as error:
             raise AutopilotError(str(error))
 
@@ -1156,6 +1162,7 @@ def _candidate(row, city=None, trade=""):
         "folder": "",
         "photos": 0,
         "problems": [],
+        "note": "",
         "summary": "",
         "log": "",
         "command": "/autopilot {}".format(row["place_id"]),
@@ -1253,6 +1260,25 @@ def _build_one(candidate, run, settings, opts, stop_event, build, say=None, resu
         )
 
 
+def _prepare_once_allowed(candidate, run, settings, opts, stop_event, collect, say):
+    seconds, waited = opts["photo_wait_seconds"], 0
+    while True:
+        try:
+            return prepare(candidate["place_id"], candidate["place"], candidate["trade"], settings, collect)
+        except PhotosBusy:
+            if waited >= opts["photo_wait_max_seconds"]:
+                raise AutopilotError(
+                    "Pexels still gave no photographs after {} of waiting. Its hourly limit frees up sooner than that, "
+                    "so this is probably the monthly one. Continue the run once it resets.".format(_duration(waited))
+                )
+        note = "Pexels has given out its searches for this hour, so this site tries again every {}.".format(_duration(seconds))
+        run.change(candidate, note=note)
+        say("{}: {}".format(candidate["name"], note))
+        if stop_event.wait(seconds):
+            return None
+        waited += seconds
+
+
 def _work_on(candidate, run, settings, opts, stop_event, collect, build, building, say):
     if stop_event.is_set():
         run.change(candidate, state="stopped")
@@ -1260,12 +1286,16 @@ def _work_on(candidate, run, settings, opts, stop_event, collect, build, buildin
     run.change(candidate, state="photos")
     say("{}: downloading photographs".format(candidate["name"]))
     try:
-        prepared = prepare(candidate["place_id"], candidate["place"], candidate["trade"], settings, collect)
+        prepared = _prepare_once_allowed(candidate, run, settings, opts, stop_event, collect, say)
     except (AutopilotError, build_brief.BriefError) as error:
-        run.change(candidate, state="failed", problems=[str(error)])
+        run.change(candidate, state="failed", note="", problems=[str(error)])
         say("{}: failed".format(candidate["name"]))
         return
-    run.change(candidate, folder=prepared["project_folder"], photos=prepared["stock_photos"])
+    if prepared is None:
+        run.change(candidate, state="stopped", note="")
+        say("{}: stopped".format(candidate["name"]))
+        return
+    run.change(candidate, folder=prepared["project_folder"], photos=prepared["stock_photos"], note="")
 
     if stop_event.is_set():
         run.change(candidate, state="stopped")
@@ -1388,8 +1418,29 @@ def tidy_up(settings, root=None, now=None):
     return removed
 
 
+def _never_started(candidate):
+    return candidate.get("state") == "failed" and not candidate.get("folder")
+
+
 def unfinished(run):
-    return [candidate for candidate in run.state.get("candidates", []) if candidate.get("state") in UNFINISHED_STATES]
+    return [
+        candidate for candidate in run.state.get("candidates", [])
+        if candidate.get("state") in UNFINISHED_STATES or _never_started(candidate)
+    ]
+
+
+def _built_by_another_run(candidate, settings):
+    folder = project_folder(candidate["name"], settings)
+    return not candidate.get("folder") and (folder / "brief.md").is_file()
+
+
+def _take_from_another_run(candidate, run, settings):
+    folder = project_folder(candidate["name"], settings)
+    problems = verify_project(folder)
+    run.change(
+        candidate, state="attention" if problems else "done", folder=str(folder), problems=problems,
+        summary="Another run built this site, so it was not built again.",
+    )
 
 
 def _carry_on(candidate, run, settings, opts, stop_event, collect, build, say):
@@ -1399,6 +1450,9 @@ def _carry_on(candidate, run, settings, opts, stop_event, collect, build, say):
             say("{}: carrying on in the same session".format(candidate["name"]))
             _build_one(candidate, run, settings, opts, stop_event, build, say, resume_from=session)
             say("{}: {}".format(candidate["name"], candidate["state"]))
+        elif _built_by_another_run(candidate, settings):
+            _take_from_another_run(candidate, run, settings)
+            say("{}: another run built it already".format(candidate["name"]))
         else:
             _work_on(candidate, run, settings, opts, stop_event, collect, build, True, say)
     except Exception as error:
@@ -1411,6 +1465,8 @@ def _execute_continue(run, settings, opts, stop_event, collect, build, say):
     if not run.state["builder"]:
         message = "No Claude Code was found, so nothing could carry on. Check it on the Settings page."
         return run.update(state="failed", message=message, finished=_now())
+    for candidate in filter(_never_started, left):
+        run.change(candidate, state="waiting", problems=[])
     workers = max(1, min(opts["builder"]["parallel"], len(left)))
     run.update(state="building", message="Carrying on with {} unfinished, {} at a time.".format(len(left), workers))
     say(run.state["message"])
