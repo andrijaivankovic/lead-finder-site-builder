@@ -325,11 +325,11 @@ Receiver off in System Settings, under General, AirDrop & Handoff.
 
 The page is a small command center with a menu down the left side:
 
-- **Overview** counts what you have found, built and sent, shows the way from a
-  search to a yes as a pipeline, and lists what is waiting on you: messages
-  ready to send, follow ups that are due, a brief whose site was never built,
-  an address that did not open. Below that are the latest things you did and
-  the latest autopilot run.
+- **Overview** counts what you have found, built and sent and how many
+  businesses replied, a no included, shows the way from a search to a yes as a
+  pipeline, and lists what is waiting on you: messages ready to send, follow
+  ups that are due, a brief whose site was never built, an address that did not
+  open. Below that are the latest things you did and the latest autopilot run.
 - **Leads** is the table described here.
 - **Autopilot** and **Settings** are covered
   [further down](#autopilot-one-city-start-to-finish).
@@ -693,8 +693,9 @@ logged, **Their answer** records the reply the same way.
 
 **What works**, at the bottom of the Overview page, adds it up by trade and by
 city: how many sites were built, how many were sent, how many businesses
-replied and how many were interested. After a few hundred mixed sites, that
-table says which trades and which cities to put the next runs into.
+replied and how many were interested. A business you wrote to still counts
+after its site is deleted. After a few hundred mixed sites, that table says
+which trades and which cities to put the next runs into.
 
 ## Where your results are kept
 
