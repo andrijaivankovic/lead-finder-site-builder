@@ -268,7 +268,8 @@ function renderKpis(counts) {
     kpiCard("Businesses found", counts.businesses, "In " + count(counts.searches, "saved search", "saved searches"), "search", "blue"),
     kpiCard("Without a website", counts.without_website, share + "% of everything found", "target", "green"),
     kpiCard("Sites built", counts.sites, counts.live + " live, " + count(counts.briefs, "brief", "briefs") + " written", "layout", "blue"),
-    kpiCard("Contacted", counts.contacted, counts.accepted + " accepted", "send", "green")
+    kpiCard("Contacted", counts.contacted, counts.contacted - counts.replied + " without an answer", "send", "green"),
+    kpiCard("Replied", counts.replied, percent(counts.replied, counts.contacted) + "% of contacted, " + counts.accepted + " accepted", "reply", "green")
   );
 }
 
@@ -279,6 +280,7 @@ function renderPipeline(counts) {
     ["Brief written", counts.briefs, "blue"],
     ["Site built", counts.sites, "blue"],
     ["Contacted", counts.contacted, "green"],
+    ["Replied", counts.replied, "green"],
     ["Accepted", counts.accepted, "green"],
   ];
   const most = Math.max(1, ...steps.map((step) => step[1]));

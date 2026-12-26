@@ -351,9 +351,28 @@ def _niche_order(row):
     return (-row["interested"], -row["replied"], -row["sent"], -row["sites"], row["name"])
 
 
+def _sent_without_a_site(gathered):
+    kept = {item["place_id"] for item in gathered["sites"]}
+    niches = run_niches(gathered["runs"])
+    found = []
+    for place_id in dict.fromkeys(item["place_id"] for item in gathered["log"] if item.get("sent_at")):
+        if place_id in kept:
+            continue
+        lead = gathered["businesses"].get(place_id, {})
+        niche = niches.get(place_id, {})
+        found.append({
+            "built_at": "removed",
+            "status": lead.get("status", ""),
+            "sent": _sent_to(gathered["log"], place_id),
+            "trade": niche.get("trade") or lead.get("category") or "",
+            "city": niche.get("city") or _city(lead.get("address") or ""),
+        })
+    return found
+
+
 def niche_stats(gathered):
     groups = {key: {} for key in NICHE_GROUPS}
-    for item in gathered["sites"]:
+    for item in gathered["sites"] + _sent_without_a_site(gathered):
         if not item["built_at"]:
             continue
         responses = {entry["response"] for entry in item["sent"]}
@@ -379,6 +398,8 @@ def overview(gathered, runner=None):
     contacted |= {place_id for place_id, row in known.items() if row.get("status") in CONTACTED}
     accepted = {place_id for place_id, row in known.items() if row.get("status") == "accepted"}
     accepted |= {item["place_id"] for item in log if item.get("response") == "interested"}
+    replied = {item["place_id"] for item in log if item.get("response") in REPLIES} | accepted
+    replied |= {place_id for place_id, row in known.items() if row.get("status") == "declined"}
     runs = gathered["runs"]
     latest = runs[0] if runs else None
     recent = gathered["settings"]["dashboard"]["recent_events"]
@@ -391,6 +412,7 @@ def overview(gathered, runner=None):
             "sites": sum(1 for item in sites if item["built_at"]),
             "live": sum(1 for item in sites if item["live_url"] and item["live_public"]),
             "contacted": len(contacted),
+            "replied": len(replied),
             "accepted": len(accepted),
         },
         "attention": _attention(gathered, date.today().isoformat()),
