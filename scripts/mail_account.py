@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lead_search
 import lead_store
 import outreach_log
+import site_emails
 
 ROOT = lead_search.ROOT
 PASSWORD_VARIABLE = "MAILBOX_PASSWORD"
@@ -314,6 +315,15 @@ def _clean_send(to, subject, body):
     return address, subject, body
 
 
+def _refuse_dead_domain(address, settings):
+    domain = site_emails.domain_of(address)
+    if site_emails.accepts_mail(domain, settings["site_emails"]) is False:
+        raise MailboxError(
+            "Not sent: {} has no working mail server, so a message to {} would bounce and count against your "
+            "mailbox. Look for another address of theirs.".format(domain, address)
+        )
+
+
 def _smtp(chosen):
     return smtplib.SMTP_SSL(
         chosen["smtp_host"], chosen["smtp_port"], timeout=chosen["timeout_seconds"], context=ssl.create_default_context()
@@ -352,6 +362,7 @@ def send(settings, to, subject, body, place_id="", name="", reply=None, root=Non
     address, subject, body = _clean_send(to, subject, body)
     chosen, secret = _ready(settings, root)
     if not reply:
+        _refuse_dead_domain(address, settings)
         with Connection(settings, root) as mailbox:
             already = mailbox.sent_today()
         if already >= chosen["daily_limit"]:
