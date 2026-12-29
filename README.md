@@ -639,6 +639,11 @@ the follow up. **New messages a day, at most**, under **Mailbox** on the
 Settings page, keeps a new mailbox inside its warm up plan; replies are never
 held back by it.
 
+Before a new message goes out, the domain of the address is looked up in DNS.
+When it has no working mail server, nothing is sent and the window says why, so
+you can look for another address instead of collecting a bounce. When the
+lookup itself gets no answer, the message goes out as usual.
+
 When no search found the business's email, its card has a field for it
 instead. Type in the address you found yourself and press **Write email**: it
 is saved into the leads file, so a later search keeps it, and the drafted

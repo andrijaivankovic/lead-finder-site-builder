@@ -8,7 +8,11 @@ from bs4 import BeautifulSoup
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
 FILE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".css", ".js")
 CLOUDFLARE_PATH = "/cdn-cgi/l/email-protection"
+IPV4_RECORD = 1
 MX_RECORD = 15
+IPV6_RECORD = 28
+DNS_RECORDS = {IPV4_RECORD: "A", MX_RECORD: "MX", IPV6_RECORD: "AAAA"}
+DNS_ANSWERED = 0
 NO_SUCH_DOMAIN = 3
 
 _answers = {}
@@ -96,6 +100,48 @@ def ranked(addresses, site_url, options):
     return sorted(addresses, key=order)
 
 
+def _dns_answers(name, record, options):
+    try:
+        response = requests.get(
+            options["dns_url"],
+            params={"name": name, "type": DNS_RECORDS[record]},
+            headers={"Accept": "application/dns-json"},
+            timeout=options["dns_timeout_seconds"],
+        )
+        payload = response.json() if response.status_code == 200 else {}
+    except (requests.RequestException, ValueError):
+        return None
+    if payload.get("Status") == NO_SUCH_DOMAIN:
+        return []
+    if payload.get("Status") != DNS_ANSWERED:
+        return None
+    return [item["data"] for item in payload.get("Answer") or [] if item.get("type") == record and item.get("data", "").split()]
+
+
+def _server_exists(host, options):
+    unanswered = False
+    for record in (IPV4_RECORD, IPV6_RECORD):
+        found = _dns_answers(host, record, options)
+        if found:
+            return True
+        unanswered = unanswered or found is None
+    return None if unanswered else False
+
+
+def _has_mail_server(domain, options):
+    records = _dns_answers(domain, MX_RECORD, options)
+    if records is None:
+        return None
+    hosts = [host for host in (record.split()[-1].strip(".") for record in records) if host]
+    unanswered = False
+    for host in hosts:
+        exists = _server_exists(host, options)
+        if exists:
+            return True
+        unanswered = unanswered or exists is None
+    return None if unanswered else False
+
+
 def accepts_mail(domain, options):
     domain = (domain or "").lower().strip(".")
     if not domain:
@@ -103,29 +149,10 @@ def accepts_mail(domain, options):
     with _answers_lock:
         if domain in _answers:
             return _answers[domain]
-    try:
-        response = requests.get(
-            options["dns_url"],
-            params={"name": domain, "type": "MX"},
-            headers={"Accept": "application/dns-json"},
-            timeout=options["dns_timeout_seconds"],
-        )
-        payload = response.json() if response.status_code == 200 else None
-    except (requests.RequestException, ValueError):
-        payload = None
-    if payload is None:
-        return None
-    if payload.get("Status") == NO_SUCH_DOMAIN:
-        answer = False
-    else:
-        hosts = [
-            item.get("data", "").split()[-1].strip(".")
-            for item in payload.get("Answer") or []
-            if item.get("type") == MX_RECORD and item.get("data", "").split()
-        ]
-        answer = any(hosts)
-    with _answers_lock:
-        _answers[domain] = answer
+    answer = _has_mail_server(domain, options)
+    if answer is not None:
+        with _answers_lock:
+            _answers[domain] = answer
     return answer
 
 
